@@ -6,7 +6,7 @@
 	"id": "mollie",
 	"name": "Mollie",
 	"type": "integration",
-	"version": "1.0.16",
+	"version": "1.0.17",
 	"permissions": [
 		"write_carts",
 		"write_orders",
