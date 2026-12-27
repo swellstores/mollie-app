@@ -25,6 +25,7 @@ const OVERLAY = {
   background: 'rgba(0, 0, 0, 0.45)',
 };
 
+// The kit's tokens carry the checkout's own colors and corners.
 const DIALOG = {
   boxSizing: 'border-box',
   display: 'grid',
@@ -33,9 +34,9 @@ const DIALOG = {
   width: '100%',
   maxWidth: '360px',
   padding: '24px',
-  borderRadius: '12px',
-  background: 'Canvas',
-  color: 'CanvasText',
+  borderRadius: 'var(--swell-card-border-radius, var(--swell-border-radius, 12px))',
+  background: 'var(--swell-color-background, Canvas)',
+  color: 'var(--swell-color-foreground, CanvasText)',
   textAlign: 'center',
 };
 
