@@ -25,7 +25,7 @@ function mollie({ status, value = '42.50', currency = 'EUR', captureStatus = 'pe
       );
     }
     if (url.endsWith(`/payments/${PAYMENT_ID}`)) {
-      return new Response(JSON.stringify({ id: PAYMENT_ID, status, amount: { currency, value } }), { status: 200 });
+      return new Response(JSON.stringify({ id: PAYMENT_ID, status, amount: { currency, value }, metadata: { cart_id: 'cart_1' } }), { status: 200 });
     }
     return new Response(JSON.stringify({ status: 404, detail: 'Not found' }), { status: 404 });
   });
@@ -33,19 +33,18 @@ function mollie({ status, value = '42.50', currency = 'EUR', captureStatus = 'pe
   return { fetchMock, captures };
 }
 
-function swellMock(record: object | null = null) {
+function swellMock() {
   return {
     settings: vi.fn().mockResolvedValue({ mollie: { api_key: TEST_KEY } }),
     get: vi.fn(async (url: string) => {
-      if (url === '/mollie-payments') return { results: record ? [record] : [] };
-      if (url === '/orders/order_1') return { number: '100001' };
+      if (url === '/orders/order_1') return { cart_id: 'cart_1' };
+      if (url === '/orders/order_2') return { cart_id: 'cart_2' };
       return null;
     }),
-    put: vi.fn().mockResolvedValue({}),
   };
 }
 
-const ORDER = { amount: 42.5, currency: 'EUR', intent: { mollie: { id: PAYMENT_ID } }, mollie: { token: PAYMENT_ID } };
+const ORDER = { cart_id: 'cart_1', amount: 42.5, currency: 'EUR', intent: { mollie: { id: PAYMENT_ID } }, mollie: { token: PAYMENT_ID } };
 
 async function charge(data: object, swell = swellMock()) {
   return handler(createMockRequest({ swell: swell as unknown as SwellAPI, data }));
@@ -55,14 +54,19 @@ describe('charge: config', () => {
   it('is bound to the Mollie extension and returns the charge contract fields', () => {
     expect(config.extension).toBe('mollie');
     expect(config.model?.events).toEqual(['after:payment.charge']);
-    expect(config.model?.fields).toEqual(['success', 'error', 'transaction_id']);
+    expect(config.model?.fields).toEqual(['success', 'error', 'transaction_id', 'captured']);
   });
 });
 
 describe('charge: first call (captured: false)', () => {
   it.each(['paid', 'authorized'])('accepts a %s payment for the order total', async (status) => {
     const { captures } = mollie({ status });
-    await expect(charge({ ...ORDER, captured: false })).resolves.toEqual({ success: true, transaction_id: PAYMENT_ID });
+    await expect(charge({ ...ORDER, captured: false })).resolves.toEqual({
+      success: true,
+      transaction_id: PAYMENT_ID,
+      // Mollie takes a paid payment's money at once; a held one waits for the capture
+      captured: status === 'paid',
+    });
     expect(captures).toEqual([]);
   });
 
@@ -94,11 +98,11 @@ describe('charge: first call (captured: false)', () => {
   it('finds the payment from the token or transaction id when the intent is missing', async () => {
     mollie({ status: 'paid' });
     await expect(
-      charge({ amount: 42.5, currency: 'EUR', captured: false, mollie: { token: PAYMENT_ID } }),
-    ).resolves.toEqual({ success: true, transaction_id: PAYMENT_ID });
+      charge({ cart_id: 'cart_1', amount: 42.5, currency: 'EUR', captured: false, mollie: { token: PAYMENT_ID } }),
+    ).resolves.toEqual({ success: true, transaction_id: PAYMENT_ID, captured: true });
     await expect(
       charge({ amount: 42.5, currency: 'EUR', captured: false, transaction_id: PAYMENT_ID }),
-    ).resolves.toEqual({ success: true, transaction_id: PAYMENT_ID });
+    ).resolves.toEqual({ success: true, transaction_id: PAYMENT_ID, captured: true });
   });
 
   it('fails without a Mollie payment id', async () => {
@@ -119,61 +123,43 @@ describe('charge: first call (captured: false)', () => {
   });
 });
 
-describe('charge: payment record', () => {
-  const NOW = new Date('2026-10-02T10:25:00.000Z').getTime();
+describe('charge: whose payment it is', () => {
+  const OTHER_CART = { success: false, error: { message: 'This Mollie payment belongs to another cart.' } };
 
-  it('marks the pending record completed with the order', async () => {
-    vi.spyOn(Date, 'now').mockReturnValue(NOW);
+  it("refuses another cart's payment", async () => {
     mollie({ status: 'paid' });
-    const swell = swellMock({ id: 'rec_1', mollie_id: PAYMENT_ID, resolution: 'pending' });
-
-    await charge({ ...ORDER, captured: false, order_id: 'order_1' }, swell);
-
-    expect(swell.put).toHaveBeenCalledWith('/mollie-payments/rec_1', {
-      resolution: 'completed',
-      mollie_status: 'paid',
-      order_id: 'order_1',
-      order_number: '#100001',
-      date_resolved: '2026-10-02T10:25:00.000Z',
-    });
-    vi.restoreAllMocks();
+    await expect(charge({ ...ORDER, cart_id: 'cart_2', captured: false })).resolves.toEqual(OTHER_CART);
   });
 
-  it('leaves records the safety net already handled', async () => {
+  it("finds the cart through the order when Swell only makes the capture call", async () => {
     mollie({ status: 'paid' });
-    const swell = swellMock({ id: 'rec_1', mollie_id: PAYMENT_ID, resolution: 'recovered' });
-    await charge({ ...ORDER, captured: false, order_id: 'order_1' }, swell);
-    expect(swell.put).not.toHaveBeenCalledWith('/mollie-payments/rec_1', expect.anything());
+    const { cart_id, ...order } = ORDER;
+    await expect(charge({ ...order, captured: true, order_id: 'order_1' })).resolves.toMatchObject({ success: true });
+    await expect(charge({ ...order, captured: true, order_id: 'order_2' })).resolves.toEqual(OTHER_CART);
   });
 
-  it('still succeeds when the record cannot be updated', async () => {
+  it('refuses a payment when it cannot tell the cart', async () => {
     mollie({ status: 'paid' });
-    const swell = swellMock({ id: 'rec_1', mollie_id: PAYMENT_ID, resolution: 'pending' });
-    swell.put.mockRejectedValue(new Error('Collection unavailable'));
-    await expect(charge({ ...ORDER, captured: false }, swell)).resolves.toEqual({
-      success: true,
-      transaction_id: PAYMENT_ID,
-    });
+    await expect(charge({ ...ORDER, cart_id: undefined, captured: false })).resolves.toEqual(OTHER_CART);
   });
 
-  it('marks the record completed when Swell only makes the capture call', async () => {
-    mollie({ status: 'paid' });
-    const swell = swellMock({ id: 'rec_1', mollie_id: PAYMENT_ID, resolution: 'pending' });
-    await charge({ ...ORDER, captured: true, order_id: 'order_1' }, swell);
-    expect(swell.put).toHaveBeenCalledWith('/mollie-payments/rec_1', expect.objectContaining({ resolution: 'completed' }));
+  it('accepts the payment the first call already checked', async () => {
+    mollie({ status: 'authorized' });
+    const { cart_id, ...order } = ORDER;
+    await expect(charge({ ...order, captured: true, transaction_id: PAYMENT_ID })).resolves.toMatchObject({ success: true });
   });
 });
 
 describe('charge: second call (captured: true)', () => {
   it('captures the full amount of a held payment', async () => {
     const { captures } = mollie({ status: 'authorized' });
-    await expect(charge({ ...ORDER, captured: true })).resolves.toEqual({ success: true, transaction_id: PAYMENT_ID });
+    await expect(charge({ ...ORDER, captured: true })).resolves.toEqual({ success: true, transaction_id: PAYMENT_ID, captured: true });
     expect(captures).toEqual([{}]);
   });
 
   it('treats a missing captured flag as a capture', async () => {
     const { captures } = mollie({ status: 'authorized' });
-    await expect(charge(ORDER)).resolves.toEqual({ success: true, transaction_id: PAYMENT_ID });
+    await expect(charge(ORDER)).resolves.toEqual({ success: true, transaction_id: PAYMENT_ID, captured: true });
     expect(captures).toHaveLength(1);
   });
 
@@ -182,6 +168,7 @@ describe('charge: second call (captured: true)', () => {
     await expect(charge({ ...ORDER, amount: 30, captured: true })).resolves.toEqual({
       success: true,
       transaction_id: PAYMENT_ID,
+      captured: true,
     });
     expect(captures).toEqual([{ amount: { currency: 'EUR', value: '30.00' } }]);
   });
@@ -213,7 +200,7 @@ describe('charge: second call (captured: true)', () => {
 
   it('succeeds without capturing a payment that is already paid', async () => {
     const { captures } = mollie({ status: 'paid' });
-    await expect(charge({ ...ORDER, captured: true })).resolves.toEqual({ success: true, transaction_id: PAYMENT_ID });
+    await expect(charge({ ...ORDER, captured: true })).resolves.toEqual({ success: true, transaction_id: PAYMENT_ID, captured: true });
     expect(captures).toEqual([]);
   });
 

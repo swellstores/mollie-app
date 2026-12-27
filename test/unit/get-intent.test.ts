@@ -3,64 +3,84 @@ import { createMockRequest } from '../helpers/mock-request';
 import handler, { config } from '../../functions/get-intent';
 
 const TEST_KEY = 'test_dHar4XY7LxsDOtmnkVtjNVWXLSlXsM';
+const ID = 'tr_WDqYK6vllg';
+const CART = { id: 'cart_1', currency: 'EUR', capture_total: 42.5, billing: { intent: { mollie: { id: ID } } } };
 
-function swellMock() {
-  return { settings: vi.fn().mockResolvedValue({ mollie: { api_key: TEST_KEY } }) };
+function mollieAnswers(body: object, status = 200) {
+  const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify(body), { status }));
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
 }
 
-async function run(intent: object) {
-  return handler(createMockRequest({ swell: swellMock() as unknown as SwellAPI, data: { intent } }));
+async function run(intent: object = { cart_id: 'cart_1' }, cart: object | null = CART) {
+  const swell = { settings: vi.fn().mockResolvedValue({ mollie: { api_key: TEST_KEY } }), get: vi.fn().mockResolvedValue(cart) };
+  return handler(createMockRequest({ swell: swell as unknown as SwellAPI, data: { intent } }));
 }
+
+const PAID = {
+  id: ID,
+  status: 'paid',
+  amount: { currency: 'EUR', value: '42.50' },
+  method: 'creditcard',
+  metadata: { cart_id: 'cart_1' },
+  details: { cardNumber: '6787' },
+  _links: { dashboard: { href: 'https://my.mollie.com/…' } },
+};
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe('get-intent', () => {
-  it('is bound to the Mollie extension and returns result or error', () => {
+  it('is bound to the Mollie extension', () => {
     expect(config.extension).toBe('mollie');
     expect(config.model?.events).toEqual(['after:payment.get_intent']);
   });
 
-  it('returns only browser-safe payment details', async () => {
-    const fetchMock = vi.fn(
-      async () =>
-        new Response(
-          JSON.stringify({
-            id: 'tr_WDqYK6vllg',
-            status: 'paid',
-            amount: { currency: 'EUR', value: '42.50' },
-            method: 'creditcard',
-            metadata: { cart_id: 'cart_1', store_id: 'smpl' },
-            details: { cardNumber: '6787' },
-            _links: { dashboard: { href: 'https://my.mollie.com/…' } },
-          }),
-          { status: 200 },
-        ),
-    );
-    vi.stubGlobal('fetch', fetchMock);
-
-    await expect(run({ id: 'tr_WDqYK6vllg' })).resolves.toEqual({
-      result: { id: 'tr_WDqYK6vllg', status: 'paid', amount: { currency: 'EUR', value: '42.50' }, method: 'creditcard' },
+  it("returns the cart's payment with only browser-safe details", async () => {
+    const fetchMock = mollieAnswers(PAID);
+    await expect(run()).resolves.toEqual({
+      result: { id: ID, status: 'paid', matches: true, checkout_url: undefined },
     });
-    expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe('https://api.mollie.com/v2/payments/tr_WDqYK6vllg');
+    expect(fetchMock.mock.calls[0][0]).toBe(`https://api.mollie.com/v2/payments/${ID}`);
   });
 
-  it.each([{}, { id: '' }, { id: 'ord_123' }, { id: 'tr_../../methods' }])(
-    'rejects an invalid payment id %j without calling Mollie',
-    async (intent) => {
-      const fetchMock = vi.fn();
-      vi.stubGlobal('fetch', fetchMock);
-      await expect(run(intent)).resolves.toEqual({ error: 'Missing or invalid Mollie payment id.' });
+  it('returns the payment page of an open payment', async () => {
+    mollieAnswers({ ...PAID, status: 'open', _links: { checkout: { href: 'https://www.mollie.com/checkout/1' } } });
+    await expect(run()).resolves.toMatchObject({
+      result: { status: 'open', checkout_url: 'https://www.mollie.com/checkout/1' },
+    });
+  });
+
+  it.each([
+    ['another total', { ...CART, capture_total: 50 }],
+    ['another currency', { ...CART, currency: 'USD' }],
+  ])('says when the cart now has %s', async (_what, cart) => {
+    mollieAnswers(PAID);
+    await expect(run(undefined, cart)).resolves.toMatchObject({ result: { matches: false } });
+  });
+
+  it.each([undefined, { intent: {} }, { intent: { mollie: { id: 'tr_../../methods' } } }])(
+    'returns none for a cart without a Mollie payment (%j), without calling Mollie',
+    async (billing) => {
+      const fetchMock = mollieAnswers(PAID);
+      await expect(run(undefined, { ...CART, billing })).resolves.toEqual({ result: { status: 'none' } });
       expect(fetchMock).not.toHaveBeenCalled();
     },
   );
 
-  it("returns Mollie's error for an unknown payment", async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response(JSON.stringify({ status: 404, detail: 'No payment exists with token tr_x.' }), { status: 404 })),
-    );
-    await expect(run({ id: 'tr_x' })).resolves.toEqual({ error: 'Mollie API 404: No payment exists with token tr_x..' });
+  it('returns none for a payment this Mollie account does not have', async () => {
+    mollieAnswers({ status: 404, detail: 'No payment exists' }, 404);
+    await expect(run()).resolves.toEqual({ result: { status: 'none' } });
+  });
+
+  it('reports other Mollie errors, so the shopper is not sent to pay twice', async () => {
+    mollieAnswers({ status: 503, detail: 'Unavailable' }, 503);
+    await expect(run()).resolves.toEqual({ error: 'Mollie API 503: Unavailable.' });
+  });
+
+  it('rejects a missing cart', async () => {
+    await expect(run({})).resolves.toEqual({ error: 'Missing cart.' });
+    await expect(run(undefined, null)).resolves.toEqual({ error: 'Cart not found.' });
   });
 });

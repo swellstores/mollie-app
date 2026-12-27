@@ -5,6 +5,7 @@ import {
   GRACE_MS,
   LOOKBACK_MS,
   MAX_PER_RUN,
+  OVERDUE_MS,
   recoverPayments,
 } from '../../functions/lib/recovery';
 import type { PaymentRecord } from '../../functions/lib/records';
@@ -138,18 +139,26 @@ describe('followUp: payments that are not paid', () => {
     });
   });
 
-  it('keeps waiting for an open payment without rewriting the record', async () => {
+  it.each([
+    ['a new payment after 15 minutes', 5, 15],
+    ['a payment from 2 hours ago after 2 hours', 120, 120],
+    ['an old payment after 6 hours at most', 3 * 24 * 60, 6 * 60],
+  ])('checks %s', async (_what, age, wait) => {
     mollie({ tr_1: { status: 'open' } });
     const swell = swellMock();
-    await expect(follow(swell)).resolves.toBe('waiting');
-    expect(swell.put).not.toHaveBeenCalled();
+    const date_created = new Date(NOW - age * 60_000).toISOString();
+    await expect(follow(swell, record({ date_created }))).resolves.toBe('waiting');
+    expect(saved(swell)).toEqual({
+      mollie_status: 'open',
+      date_next_check: new Date(NOW + wait * 60_000).toISOString(),
+    });
   });
 
   it('notes when a payment becomes pending', async () => {
     mollie({ tr_1: { status: 'pending' } });
     const swell = swellMock();
     await expect(follow(swell)).resolves.toBe('waiting');
-    expect(saved(swell)).toEqual({ mollie_status: 'pending' });
+    expect(saved(swell)).toMatchObject({ mollie_status: 'pending' });
   });
 });
 
@@ -169,6 +178,23 @@ describe('followUp: paid payments', () => {
       date_resolved: '2026-10-02T12:00:00.000Z',
     });
     expect(swell.post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ method: 'mollie', intent: { mollie: { id: 'tr_2' } } }, 'another Mollie payment'],
+    [{ method: 'card', intent: { mollie: { id: 'tr_1' } } }, 'another payment method'],
+  ])('flags a shopper who paid twice (%j)', async (billing, paidWith) => {
+    mollie({ tr_1: { status: 'paid', paidAt: PAID_LONG_AGO } });
+    const swell = swellMock({
+      carts: { cart_1: { ...CART, order_id: 'order_1' } },
+      orders: { order_1: { number: '100001', paid: true, billing } },
+    });
+    await expect(follow(swell)).resolves.toBe('unmatched');
+    expect(saved(swell)).toMatchObject({
+      reason: 'Paid twice',
+      note: `Order #100001 was paid with ${paidWith}. Refund this one in Mollie.`,
+      order_id: 'order_1',
+    });
   });
 
   it('flags a payment whose order was placed but not paid', async () => {
@@ -205,7 +231,11 @@ describe('followUp: paid payments', () => {
     mollie({ tr_1: { status: 'paid', paidAt: PAID_JUST_NOW } });
     const swell = swellMock({ carts: { cart_1: CART } });
     await expect(follow(swell)).resolves.toBe('waiting');
-    expect(saved(swell)).toEqual({ mollie_status: 'paid', date_paid: PAID_JUST_NOW });
+    expect(saved(swell)).toEqual({
+      mollie_status: 'paid',
+      date_paid: PAID_JUST_NOW,
+      date_next_check: new Date(NOW - 60_000 + GRACE_MS).toISOString(),
+    });
     expect(swell.post).not.toHaveBeenCalled();
   });
 
@@ -299,14 +329,18 @@ describe('followUp: paid payments', () => {
 });
 
 describe('recoverPayments', () => {
-  it('follows up pending payments from the lookback window, oldest first', async () => {
+  it('follows up pending payments whose own check is overdue', async () => {
     mollie({ tr_1: { status: 'open' } });
     const swell = swellMock({ records: [record()] });
     await recoverPayments(swell as unknown as SwellAPI, TEST_KEY);
 
     expect(swell.get).toHaveBeenCalledWith('/mollie-payments', {
-      where: { resolution: 'pending', date_created: { $gte: new Date(NOW - LOOKBACK_MS).toISOString() } },
-      sort: 'date_created asc',
+      where: {
+        resolution: 'pending',
+        date_created: { $gte: new Date(NOW - LOOKBACK_MS).toISOString() },
+        $or: [{ date_next_check: { $lt: new Date(NOW - OVERDUE_MS).toISOString() } }, { date_next_check: null }],
+      },
+      sort: 'date_next_check asc',
       limit: MAX_PER_RUN,
     });
   });

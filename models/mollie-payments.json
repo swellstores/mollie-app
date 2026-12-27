@@ -91,6 +91,10 @@
       "type": "date",
       "description": "When the safety net first saw the payment as paid"
     },
+    "date_next_check": {
+      "type": "date",
+      "description": "When the app next looks this payment up on Mollie (functions/check-payment.ts), while it's pending"
+    },
     "date_resolved": {
       "type": "date"
     }

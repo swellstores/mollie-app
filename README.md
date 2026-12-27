@@ -8,18 +8,20 @@ Accept payments through [Mollie](https://www.mollie.com) in your Swell checkout.
 ## Features
 
 ### Pay with Mollie at checkout
-Shoppers pick **Mollie** as the payment method, are sent to Mollie's payment page, pay, and return to checkout, which places the order.
+Shoppers pick **Mollie** as the payment method, click **Pay**, then **Continue to Mollie**, pay on Mollie's payment page, and return to checkout, which places the order.
 
-- **At checkout:** the Mollie option shows "You'll be sent to Mollie to complete your payment securely." If the shopper cancels or the payment fails, checkout asks them to try again.
+- **At checkout:** the Mollie option shows "You'll be sent to Mollie to complete your payment securely." If the shopper cancels or the payment fails, checkout says so and lets them try again or choose another method.
 - **On Mollie's page:** the amount, your payment description (see [Settings](#settings)), and the methods your Mollie account offers for that currency and amount.
 - **The amount always comes from the cart on the server**, never from the browser.
+- **Never charged twice by mistake:** if the cart already has a paid Mollie payment, **Pay** places the order with it. If the payment is still open, the shopper goes back to the same payment page.
+- **If the cart changed after paying,** checkout tells the shopper to contact the store instead of placing the order, and the payment shows under **Needs attention**.
 - **Implemented by:**
   - `components/MolliePayment.tsx`: the checkout component. It creates the payment, sends the shopper to Mollie, and checks the payment when they return.
-  - `functions/create-intent.ts` (`after:payment.create_intent`): creates the Mollie payment.
-  - `functions/get-intent.ts` (`after:payment.get_intent`): looks up the payment's status when the shopper returns.
+  - `functions/create-intent.ts` (`after:payment.create_intent`): creates the Mollie payment and saves its id on the cart.
+  - `functions/get-intent.ts` (`after:payment.get_intent`): looks up the cart's payment when the shopper pays again or returns.
 
 ### Payments confirmed against Mollie
-When checkout places the order, the app asks Mollie for the payment and only accepts it if it's **paid** (or held) and the amount paid **exactly matches the order total**. Otherwise the order's payment fails with the reason, for example "The amount paid on Mollie (EUR 10.00) doesn't match the order total (EUR 20.00)."
+When checkout places the order, the app asks Mollie for the payment and only accepts it if it's **paid** (or held) and the amount paid **exactly matches the order total**. Otherwise the order's payment fails with the reason, for example "The amount paid on Mollie (EUR 10.00) doesn't match the order total (EUR 20.00)." A payment made for another cart is refused too.
 
 - **Held payments** (methods that authorize first) are captured when Swell captures the order's payment. A capture never exceeds what Mollie holds.
 - **The Mollie payment id** (`tr_…`) is stored as the order payment's transaction id, and shows in Mollie's dashboard under the same id.
@@ -39,32 +41,33 @@ With each payment the app sends Mollie the order's lines (products, quantities, 
 - **Implemented by:** `functions/lib/lines.ts`, used by `create-intent.ts`.
 
 ### Safety net: shoppers who pay and don't return
-Mollie normally tells a shop about finished payments by calling it. Swell apps can't receive those calls yet (see [Limits](#limits-and-known-issues)), so the app checks instead. Every 5 minutes it follows up the payments started at checkout in the last 14 days:
+The app looks each payment up on Mollie 15 minutes after it starts, then at growing intervals (at most 6 hours) for up to 14 days, until it knows the outcome:
 
 | Situation | What the app does |
 |---|---|
 | Paid, and checkout placed a paid order | Marks it **Paid at checkout**. |
 | Paid, no order yet, cart unchanged, paid more than 10 minutes ago | Creates the order from the cart and marks it **Order created by the app**. The shopper gets the normal order confirmation. |
+| Paid, but the order was paid another way (the shopper paid twice) | Marks it **Needs attention**, so you can refund the extra payment. |
 | Paid, but the cart changed, the cart is gone, the order couldn't be created, or the order exists but isn't paid | Marks it **Needs attention**, with the reason, and emails the store admins. |
 | Canceled, expired or failed on Mollie | Marks it **Not paid**. |
-| Still open or pending | Checks again in 5 minutes. |
+| Still open or pending | Checks again later. |
 
 - **In the dashboard:** Orders → **Mollie payments**, with a **Needs attention** tab. The list shows each payment's outcome, a short reason, and the order. Open a payment for the full note and a link to it in Mollie.
 - **Email:** "Action needed: a Mollie payment of EUR … has no paid order", sent to the store admins. Edit it under Settings → Notifications.
 - **Status:** Apps → Mollie → Settings → **Status** shows how many payments need attention.
-- **Implemented by:** `functions/check-payments.ts` (cron, every 5 minutes), `functions/lib/recovery.ts`, the `mollie-payments` collection, and `notifications/unmatched-payment`.
+- **Implemented by:** `functions/check-payment.ts` (runs at each record's `date_next_check`), `functions/check-payments.ts` (hourly backup for missed checks), `functions/lib/recovery.ts`, the `mollie-payments` collection, and `notifications/unmatched-payment`.
 
 ### Connection status
-Apps → Mollie → Settings → **Status** shows whether the API key works (and whether it's a test or live key), which payment methods your Mollie account has turned on, how many payments need attention, and when the app last checked. It updates every 5 minutes.
+Apps → Mollie → Settings → **Status** shows whether the API key works (and whether it's a test or live key), which payment methods your Mollie account has turned on, how many payments need attention, and when the app last checked. It updates every hour, and when you click **Test connection** under the API key.
 
-- **Implemented by:** `functions/check-payments.ts`.
+- **Implemented by:** `functions/lib/connection.ts`, used by `functions/test-connection.ts` and `functions/check-payments.ts`.
 
 ## Setup
 
 1. **Get a Mollie account** at [mollie.com](https://www.mollie.com). Test payments work right away; live payments need Mollie's onboarding (business verification).
 2. **Create an API key in Mollie:** Developers → **API keys** → create a **Standard API key** for your website profile, in **Test** mode for testing (`test_…`) or **Live** mode for real payments (`live_…`). Copy it straight away; Mollie only shows it once.
 3. **Install the app** from the Swell App Store.
-4. **Add the key:** Apps → **Mollie** → Settings → paste it into **API key** and save. Within 5 minutes, the **Status** panel should say "Connected in test mode" (or live) and list your payment methods.
+4. **Add the key:** Apps → **Mollie** → Settings → paste it into **API key**, save, and click **Test connection**. It should say "Connected in test mode" (or live) and list your payment methods.
 5. **Turn Mollie on at checkout:** Settings → **Payments** → **Mollie** → **Save**, and make sure it's enabled. Until you save it there, checkout doesn't offer Mollie.
 6. **Choose payment methods in Mollie:** Settings → Website profiles → **Payment methods**. Shoppers see whichever of these Mollie offers for their currency and amount.
 7. **Place a test order** in your test environment and pay with Mollie's test page, where you choose the result (paid, failed, canceled…).
@@ -77,7 +80,7 @@ Swell's test and live environments have separate settings, so repeat steps 4 and
 |---|---|---|
 | Mollie | API key | Your Mollie API key: `test_…` in Swell's test environment, `live_…` in live. |
 | Mollie | Payment description | Shown to shoppers on Mollie's payment page and on their bank statement, for example your store name. Empty uses "Order at" and your store's web address. Up to 255 characters. |
-| Status | Connection, Payment methods enabled in Mollie, Payments needing attention, Last checked | Read-only. Updated by the app every 5 minutes. |
+| Status | Connection, Payment methods enabled in Mollie, Payments needing attention, Last checked | Read-only. Updated every hour and by **Test connection**. |
 
 ## Day-to-day use
 
@@ -88,8 +91,7 @@ Swell's test and live environments have separate settings, so repeat steps 4 and
 
 ## Limits and known issues
 
-- **No instant updates from Mollie.** Swell apps can't yet receive calls from outside services, so the app can't use Mollie's webhooks. A shopper who pays and closes the page gets their order through the safety net, within about 15 minutes (10 minutes' grace plus the 5-minute check).
-- **Checkout confirms orders whose payment failed.** If the cart changed after the shopper paid (for example in another tab), the app correctly rejects the payment, but Swell's checkout still shows the shopper a confirmation. The order stays unpaid, and the safety net flags it under **Needs attention** with an email. This is a Swell checkout issue.
+- **Shoppers who close the page after paying** get their order from the safety net, usually about 15 minutes after they started paying and up to 25.
 - **Meal and eco vouchers** (Edenred, Monizze, Pluxee and other voucher methods) aren't supported: Mollie needs a voucher category on each order line, which Swell products don't have.
 - **Pay-later methods** (Klarna, in3, Riverty, Billie) depend on your Mollie account. Mollie only offers them in some countries.
 - **Card payments are captured immediately** by Mollie. The app supports authorize-then-capture, but doesn't ask Mollie to hold card payments.
@@ -117,11 +119,11 @@ npm test
 |---|---|
 | `swell.json` | App manifest with one payment extension, `mollie` |
 | `components/` | `MolliePayment.tsx` (checkout component) and `lib/checkout.ts` (browser-safe helpers) |
-| `functions/` | `create-intent`, `get-intent`, `charge`, `refund` (payment hooks), `check-payments` (cron), `reject-manual-payments` (`before:mollie-payment.created`) |
-| `functions/lib/` | Mollie API client, amounts, order lines, payment records, safety net, settings, status |
+| `functions/` | `create-intent`, `get-intent`, `charge`, `refund` (payment hooks), `check-payment` (each payment's own check), `check-payments` (hourly cron), `test-connection` (settings action), `reject-manual-payments` (`before:mollie-payment.created`) |
+| `functions/lib/` | Mollie API client, amounts, order lines, payment records, safety net, connection check, return address, settings, status |
 | `models/` | `mollie-payments` collection |
 | `content/` | The Mollie payments dashboard page |
-| `settings/` | `mollie` (API key, description) and `status` (read-only, written by the cron) |
+| `settings/` | `mollie` (API key, description) and `status` (read-only, written by the app) |
 | `notifications/` | `unmatched-payment`, the "Action needed" email to store admins |
 | `assets/` | `icon.png`; gallery images in `assets/images/`, listed in `swell.json` |
 
@@ -130,9 +132,12 @@ npm test
 - **Push `--force` after lib changes:** a normal push uploads only the changed `functions/lib/` file and doesn't rebuild the functions that import it, so they keep running old code. When adding a new lib file, push `--force` twice.
 - **New code takes about a minute to go live** after a push or install. Test after that, or you'll be testing the old code.
 - **Charge calls:** Swell may call `payment.charge` once (capture only) instead of twice, so `charge.ts` checks the amount on every call.
-- **Checkout redirect:** hosted checkout places the order itself when the shopper returns from Mollie, without calling the component's `onSubmit` again. Server-side checks in `charge.ts` are the guard.
+- **Returning to checkout:** Mollie sends the shopper to the cart's own `checkout_url` with `mollie_return=1`. Checkout then sends the component `redirect`, and places the order with the billing it returns.
+- **Handlers use `useLayoutEffect`:** checkout sends `redirect` as soon as the component is ready, which is before `useEffect` runs. A handler registered there misses the event, and a paid order isn't placed.
+- **Why there's a "Continue to Mollie" step:** the component runs in a frame, and browsers only let a frame send the whole page elsewhere from a click inside the frame.
+- **The payment id on the cart isn't trusted:** the shopper's browser can write the cart's billing, so `charge.ts` checks that the Mollie payment was made for the order's cart.
 - **Hooks can't cancel creates:** a `before:*.created` hook's error doesn't stop the record being saved, so `reject-manual-payments` changes the record instead.
-- **Webhooks:** routes with `public: true` still need the store's secret key, so there's no Mollie webhook receiver. If Swell adds truly public routes, a webhook route (Mollie posts only `id=tr_…`; fetch the payment to verify) would replace most of the safety net's delay.
+- **No Mollie webhook:** the order is placed when the shopper returns, and each payment has its own scheduled check, so the app doesn't need Mollie to call it.
 - **CLI validation:** `swell schema <type> <file>` currently fails on every file; validate against `swell schema <type> --format=json-schema-bundle` with ajv instead.
 
 ## License

@@ -2,6 +2,15 @@
   "$schema": "https://json.swell.store/setting.json",
   "label": "Mollie",
   "description": "Connect your Mollie account. Shoppers choose a payment method on Mollie's payment page; turn methods on or off in your Mollie dashboard.",
+  "actions": [
+    {
+      "id": "test_connection",
+      "label": "Test connection",
+      "function": "test-connection",
+      "loading_label": "Testing…",
+      "hint": "Checks the API key and lists your Mollie payment methods"
+    }
+  ],
   "fields": [
     {
       "id": "api_key",

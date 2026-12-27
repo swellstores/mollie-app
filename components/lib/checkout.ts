@@ -1,90 +1,70 @@
 // Browser-safe helpers for the checkout component. No secrets, no server imports.
 
-/** Query parameter added to the return address, so the component knows the shopper is back from Mollie. */
+/** Added to the return address by functions/create-intent.ts, so checkout hands the return to the component. */
 export const RETURN_PARAM = 'mollie_return';
 
 export type PaymentStatus = 'open' | 'pending' | 'authorized' | 'paid' | 'canceled' | 'expired' | 'failed';
 
-export interface IntentPayment {
-  id: string;
-  status: PaymentStatus;
-  amount?: { currency: string; value: string };
-}
+/** The cart's Mollie payment, from functions/get-intent.ts. `none` when the shopper hasn't started one. */
+export type CartPayment =
+  | { status: 'none' }
+  | {
+      id: string;
+      status: PaymentStatus;
+      /** The payment is for what the cart costs now. */
+      matches: boolean;
+      /** Mollie's payment page, while the shopper can still pay there. */
+      checkout_url?: string;
+    };
 
-/** Where Mollie sends the shopper back: this checkout page, with the return marker. */
-export function returnUrl(location: { href: string }): string {
-  const url = new URL(location.href);
-  url.searchParams.delete(RETURN_PARAM);
-  url.searchParams.set(RETURN_PARAM, '1');
-  return url.toString();
-}
+export type NextStep =
+  | { kind: 'order'; id: string }
+  | { kind: 'pay'; url?: string }
+  | { kind: 'stop'; message: string };
 
-export function isReturn(location: { href: string }): boolean {
-  return new URL(location.href).searchParams.has(RETURN_PARAM);
-}
-
-/** The current address without the return marker, so a reload doesn't repeat the return handling. */
-export function withoutReturnParam(location: { href: string }): string {
-  const url = new URL(location.href);
-  url.searchParams.delete(RETURN_PARAM);
-  return url.toString();
-}
-
-/**
- * Read the payload from createIntent/getIntent. The checkout may hand back the function's
- * { result } wrapper or the result itself; an { error } is thrown as a shopper-readable message.
- */
-export function unwrapIntent<T>(response: any): T {
-  if (!response) throw new Error('No response from the payment service. Please try again.');
-  if (response.error) {
-    const message = typeof response.error === 'string' ? response.error : response.error.message;
-    throw new Error(message || 'The payment could not be started. Please try again.');
-  }
-  return (response.result ?? response) as T;
-}
-
-const ZERO_DECIMAL = new Set(['ISK', 'JPY']);
-
-/** True when the Mollie payment amount equals what the cart asks for now. */
-export function amountMatches(payment: IntentPayment, total: number | undefined, currency: string | undefined): boolean {
-  if (!payment.amount || total === undefined || !currency) return false;
-  if (payment.amount.currency.toUpperCase() !== currency.toUpperCase()) return false;
-  const decimals = ZERO_DECIMAL.has(currency.toUpperCase()) ? 0 : 2;
-  const factor = 10 ** decimals;
-  // Same rounding as the server (functions/lib/amounts.ts), so 1.005 compares as 1.01.
-  const expected = Math.round(Number((total * factor).toPrecision(12))) / factor;
-  return Number(payment.amount.value) === expected;
-}
-
-/** Paid, or held for capture: the order can be placed. */
-export function isSettled(status: PaymentStatus): boolean {
-  return status === 'paid' || status === 'authorized';
-}
-
-export type ReturnOutcome =
-  | { kind: 'ready'; message: string }
-  | { kind: 'processing'; message: string }
-  | { kind: 'retry'; message: string };
-
-/** What to tell the shopper after coming back from Mollie. */
-export function returnOutcome(status: PaymentStatus): ReturnOutcome {
-  switch (status) {
+/** What the Pay button does, given the payment the cart already has: never charge the shopper twice. */
+export function onPay(payment: CartPayment): NextStep {
+  if (payment.status === 'none' || !payment.matches) return { kind: 'pay' };
+  switch (payment.status) {
     case 'paid':
     case 'authorized':
-      return { kind: 'ready', message: 'Payment received. Place your order to finish.' };
+      return { kind: 'order', id: payment.id };
     case 'pending':
-      return {
-        kind: 'processing',
-        message: "Your payment is being processed. You'll receive an order confirmation by email once it's complete.",
-      };
+      return { kind: 'stop', message: PROCESSING };
     case 'open':
-      return { kind: 'retry', message: "The payment wasn't completed. Place your order to try again." };
-    case 'canceled':
-      return { kind: 'retry', message: 'The payment was canceled. Place your order to try again.' };
-    case 'expired':
-      return { kind: 'retry', message: 'The payment expired. Place your order to try again.' };
-    case 'failed':
+      return { kind: 'pay', url: payment.checkout_url };
     default:
-      return { kind: 'retry', message: 'The payment failed. Place your order to try again, or choose another payment method.' };
+      return { kind: 'pay' };
   }
+}
+
+const PROCESSING = "Your payment is being processed. You'll receive an order confirmation by email once it's complete.";
+
+/** What happens when the shopper comes back from Mollie: place the order, or tell them what went wrong. */
+export function onReturn(payment: CartPayment): NextStep {
+  switch (payment.status) {
+    case 'paid':
+    case 'authorized':
+      return payment.matches
+        ? { kind: 'order', id: payment.id }
+        : {
+            kind: 'stop',
+            message: "Your cart changed after you paid, so your order wasn't placed. Contact the store before you pay again.",
+          };
+    case 'pending':
+      return { kind: 'stop', message: PROCESSING };
+    case 'canceled':
+      return { kind: 'stop', message: 'The payment was canceled. You can try again, or choose another payment method.' };
+    case 'expired':
+      return { kind: 'stop', message: 'The payment expired. You can try again.' };
+    case 'failed':
+      return { kind: 'stop', message: 'The payment failed. You can try again, or choose another payment method.' };
+    default:
+      return { kind: 'stop', message: "The payment wasn't completed. You can try again." };
+  }
+}
+
+/** What checkout saves on the cart so the charge function finds the payment. */
+export function toBilling(id: string) {
+  return { mollie: { token: id }, intent: { mollie: { id } } };
 }

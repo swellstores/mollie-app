@@ -1,112 +1,108 @@
-import { memo } from 'preact/compat';
-import { useEffect, useRef, useState } from 'preact/hooks';
-import {
-  amountMatches,
-  isReturn,
-  isSettled,
-  returnOutcome,
-  returnUrl,
-  unwrapIntent,
-  withoutReturnParam,
-  type IntentPayment,
-  type ReturnOutcome,
-} from './lib/checkout';
+import { createPortal } from 'preact/compat';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import type { PaymentComponentProps, PaymentRedirectData, PaymentSubmitResult } from '@swell/apps-sdk/components';
+import { onPay, onReturn, RETURN_PARAM, toBilling, type CartPayment } from './lib/checkout';
 
-export const config: SwellConfig = {
-  extension: 'mollie',
+export const config = {
   description: "Send the shopper to Mollie's payment page and handle their return",
+  extension: { id: 'mollie' },
+  targets: [{ id: 'checkout.payment.methods' }],
+  ui: true,
 };
 
-interface Cart {
-  id: string;
-  currency?: string;
-  capture_total?: number;
-  grand_total?: number;
-  billing?: { intent?: { mollie?: { id?: string } } };
+interface Leaving {
+  url: string;
+  cancel: () => void;
 }
 
-interface Props {
-  cart: Cart;
-  createIntent: (data: object) => Promise<any>;
-  getIntent: (data: object) => Promise<any>;
-  updateCart: (data: object) => Promise<void>;
-  registerHandlers: (handlers: { onSubmit: () => Promise<void>; handleRedirect: () => Promise<void> }) => void;
-  onReady: () => void;
-}
+const OVERLAY = {
+  position: 'fixed',
+  inset: 0,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: '16px',
+  background: 'rgba(0, 0, 0, 0.45)',
+};
 
-function MolliePayment(props: Props) {
-  const [notice, setNotice] = useState<ReturnOutcome | null>(null);
-  // Handlers are registered once; read the latest props through a ref.
-  const propsRef = useRef(props);
-  propsRef.current = props;
+const DIALOG = {
+  boxSizing: 'border-box',
+  display: 'grid',
+  justifyItems: 'center', // A stretched link button only takes clicks in its middle.
+  gap: '12px',
+  width: '100%',
+  maxWidth: '360px',
+  padding: '24px',
+  borderRadius: '12px',
+  background: 'Canvas',
+  color: 'CanvasText',
+  textAlign: 'center',
+};
 
-  async function currentPayment(): Promise<IntentPayment | null> {
-    const { cart, getIntent } = propsRef.current;
-    const id = cart?.billing?.intent?.mollie?.id;
-    if (!id) return null;
-    try {
-      return unwrapIntent<IntentPayment>(await getIntent({ id }));
-    } catch {
-      return null; // Unknown or unreadable payment: start a new one.
-    }
-  }
+export default function MolliePayment({ context, on, payment }: PaymentComponentProps<never, { id: string }>) {
+  const [leaving, setLeaving] = useState<Leaving | null>(null);
+  // The handlers are registered once, and read the latest cart here.
+  const latest = useRef(context);
+  latest.current = context;
 
-  async function onSubmit() {
-    const { cart, createIntent, updateCart } = propsRef.current;
-    const total = cart.capture_total ?? cart.grand_total;
+  // Not useEffect: it runs after checkout is told the component is ready, and checkout sends `redirect` right then.
+  useLayoutEffect(() => {
+    const cartId = () => latest.current.cart.id;
 
-    const existing = await currentPayment();
-    if (existing && isSettled(existing.status) && amountMatches(existing, total, cart.currency)) {
-      return; // Already paid for this cart: let checkout place the order.
-    }
-    if (existing?.status === 'pending' && amountMatches(existing, total, cart.currency)) {
-      throw new Error(returnOutcome('pending').message); // Don't charge the shopper twice.
-    }
+    const offSubmit = on('submit', async (): Promise<PaymentSubmitResult> => {
+      const next = onPay(await payment.getIntent<CartPayment>({ cart_id: cartId() }));
+      if (next.kind === 'order') return { billing: toBilling(next.id) };
+      if (next.kind === 'stop') throw new Error(next.message);
 
-    const payment = unwrapIntent<IntentPayment & { checkout_url: string }>(
-      await createIntent({ cart_id: cart.id, redirect_url: returnUrl(window.location) }),
-    );
-
-    await updateCart({
-      billing: {
-        method: 'mollie',
-        mollie: { token: payment.id },
-        intent: { mollie: { id: payment.id } },
-      },
+      const url = next.url ?? (await payment.createIntent<{ checkout_url: string }>({ cart_id: cartId() })).checkout_url;
+      // Browsers only let a frame send the page elsewhere from a click inside the frame, and Pay was clicked
+      // outside it: ask for that click. It settles only on Cancel, as the page is on its way to Mollie otherwise.
+      return new Promise((_, reject) => {
+        setLeaving({
+          url,
+          cancel: () => {
+            setLeaving(null);
+            reject(new Error('The payment was canceled. You can try again, or choose another payment method.'));
+          },
+        });
+      });
     });
 
-    window.location.assign(payment.checkout_url);
-    // The page is leaving for Mollie; never resolve so checkout doesn't try to place the order now.
-    return new Promise<void>(() => {});
-  }
+    const offRedirect = on('redirect', async (data) => {
+      const { params } = data as PaymentRedirectData;
+      if (!(RETURN_PARAM in params)) return undefined; // Not a return from Mollie.
+      const next = onReturn(await payment.getIntent<CartPayment>({ cart_id: cartId() }));
+      if (next.kind === 'order') return { billing: toBilling(next.id) };
+      throw new Error(next.kind === 'stop' ? next.message : "The payment wasn't completed. You can try again.");
+    });
 
-  async function handleRedirect() {
-    window.history.replaceState(null, '', withoutReturnParam(window.location));
-    const payment = await currentPayment();
-    const outcome = payment ? returnOutcome(payment.status) : returnOutcome('failed');
-    setNotice(outcome);
-    if (outcome.kind === 'retry') {
-      throw new Error(outcome.message);
-    }
-  }
+    return () => {
+      offSubmit();
+      offRedirect();
+    };
+  }, [on, payment]);
 
-  useEffect(() => {
-    props.registerHandlers({ onSubmit, handleRedirect });
-
-    // Back from Mollie: check the payment ourselves, whether or not checkout calls handleRedirect.
-    const init = isReturn(window.location) ? handleRedirect().catch(() => undefined) : Promise.resolve();
-    init.finally(() => props.onReady());
-  }, []);
-
-  if (notice) {
-    return (
-      <p class={`mollie-notice mollie-notice--${notice.kind}`} role={notice.kind === 'retry' ? 'alert' : 'status'}>
-        {notice.message}
-      </p>
-    );
-  }
-
-  return <p class="mollie-notice">You'll be sent to Mollie to complete your payment securely.</p>;
+  return (
+    <>
+      <swell-text>You'll be sent to Mollie to complete your payment securely.</swell-text>
+      {leaving &&
+        // A full-screen child of the body: the frame covers the checkout while it's there.
+        createPortal(
+          <div style={OVERLAY} role="dialog" aria-modal="true" aria-label="Pay with Mollie">
+            <div style={DIALOG}>
+              <swell-text type="strong">Pay with Mollie</swell-text>
+              <swell-text>Continue to Mollie's secure page to pay. You'll come back here when you're done.</swell-text>
+              <swell-button size="large" href={leaving.url} target="_top">
+                Continue to Mollie
+              </swell-button>
+              {/* Spread: the kit's types leave out native events */}
+              <swell-button appearance="plain" type="button" {...{ onClick: leaving.cancel }}>
+                Cancel
+              </swell-button>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
+  );
 }
-
-export default memo(MolliePayment);

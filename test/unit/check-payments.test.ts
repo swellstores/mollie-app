@@ -114,7 +114,7 @@ describe('check-payments: connection status', () => {
     mollieMethods([{ id: 'ideal', description: 'iDEAL' }]);
     const swell = swellMock(TEST_KEY);
     swell.get.mockRejectedValue(new Error('Collection unavailable'));
-    await run(swell);
+    await expect(run(swell)).rejects.toThrow('Collection unavailable');
     expect(savedStatus(swell)).toMatchObject({ message: statusMessages.connected('test'), attention: '' });
   });
 
@@ -148,7 +148,7 @@ describe('check-payments: connection status', () => {
     await run(swell);
 
     expect(savedStatus(swell).message).toBe(
-      "Couldn't reach Mollie: Mollie API 401: Invalid API key. Check the API key in the app settings. Trying again in 5 minutes.",
+      "Couldn't connect to Mollie: Mollie API 401: Invalid API key. Check the API key in the app settings.",
     );
   });
 
@@ -156,7 +156,7 @@ describe('check-payments: connection status', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Network down.')));
     const swell = swellMock(TEST_KEY);
     await run(swell);
-    expect(savedStatus(swell).message).toBe("Couldn't reach Mollie: Network down. Trying again in 5 minutes.");
+    expect(savedStatus(swell).message).toBe("Couldn't connect to Mollie: Network down.");
   });
 
   it('does not fail when the status cannot be saved', async () => {

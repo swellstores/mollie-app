@@ -36,7 +36,7 @@ export const statusMessages = {
     mode === 'test'
       ? 'Connected in test mode. Payments are simulated; no money is moved.'
       : 'Connected in live mode.',
-  connectionFailed: (error: string) => `Couldn't reach Mollie: ${error} Trying again in 5 minutes.`,
+  connectionFailed: (error: string) => `Couldn't connect to Mollie: ${error}`,
   attention: (count: number) =>
     count === 0
       ? 'None.'

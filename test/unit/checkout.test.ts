@@ -1,97 +1,65 @@
 import { describe, it, expect } from 'vitest';
-import {
-  amountMatches,
-  isReturn,
-  isSettled,
-  returnOutcome,
-  returnUrl,
-  unwrapIntent,
-  withoutReturnParam,
-} from '../../components/lib/checkout';
+import { onPay, onReturn, toBilling, type CartPayment, type PaymentStatus } from '../../components/lib/checkout';
 
-const at = (href: string) => ({ href });
+const payment = (status: PaymentStatus, matches = true): CartPayment => ({
+  id: 'tr_1',
+  status,
+  matches,
+  checkout_url: 'https://www.mollie.com/checkout/1',
+});
 
-describe('return address', () => {
-  it('adds the return marker and keeps the rest of the checkout address', () => {
-    expect(returnUrl(at('https://shop.example.com/checkout/abc?step=payment'))).toBe(
-      'https://shop.example.com/checkout/abc?step=payment&mollie_return=1',
-    );
+describe('onPay', () => {
+  it('starts a payment when the cart has none', () => {
+    expect(onPay({ status: 'none' })).toEqual({ kind: 'pay' });
   });
 
-  it('does not add the marker twice', () => {
-    expect(returnUrl(at('https://shop.example.com/checkout?mollie_return=1'))).toBe(
-      'https://shop.example.com/checkout?mollie_return=1',
-    );
+  it.each(['paid', 'authorized'] as const)('places the order without paying again when it is already %s', (status) => {
+    expect(onPay(payment(status))).toEqual({ kind: 'order', id: 'tr_1' });
   });
 
-  it('recognizes and removes the marker', () => {
-    expect(isReturn(at('https://shop.example.com/checkout?mollie_return=1'))).toBe(true);
-    expect(isReturn(at('https://shop.example.com/checkout?step=payment'))).toBe(false);
-    expect(withoutReturnParam(at('https://shop.example.com/checkout?step=payment&mollie_return=1'))).toBe(
-      'https://shop.example.com/checkout?step=payment',
-    );
+  it('goes back to a payment that is still open', () => {
+    expect(onPay(payment('open'))).toEqual({ kind: 'pay', url: 'https://www.mollie.com/checkout/1' });
+  });
+
+  it("doesn't charge twice while a payment is being processed", () => {
+    expect(onPay(payment('pending')).kind).toBe('stop');
+  });
+
+  it.each(['canceled', 'expired', 'failed'] as const)('starts a new payment after %s', (status) => {
+    expect(onPay(payment(status))).toEqual({ kind: 'pay' });
+  });
+
+  it.each(['open', 'pending', 'paid'] as const)('starts a new payment when the %s one is for another amount', (status) => {
+    expect(onPay(payment(status, false))).toEqual({ kind: 'pay' });
   });
 });
 
-describe('unwrapIntent', () => {
-  it('accepts the function result with or without its wrapper', () => {
-    expect(unwrapIntent({ result: { id: 'tr_1' } })).toEqual({ id: 'tr_1' });
-    expect(unwrapIntent({ id: 'tr_1' })).toEqual({ id: 'tr_1' });
+describe('onReturn', () => {
+  it.each(['paid', 'authorized'] as const)('places the order when %s', (status) => {
+    expect(onReturn(payment(status))).toEqual({ kind: 'order', id: 'tr_1' });
   });
 
-  it('throws the error message for the shopper', () => {
-    expect(() => unwrapIntent({ error: 'Cart not found.' })).toThrow('Cart not found.');
-    expect(() => unwrapIntent({ error: { message: 'Declined' } })).toThrow('Declined');
-    expect(() => unwrapIntent(null)).toThrow('No response from the payment service. Please try again.');
-  });
-});
-
-describe('amountMatches', () => {
-  const payment = { id: 'tr_1', status: 'paid' as const, amount: { currency: 'EUR', value: '42.50' } };
-
-  it('matches the current cart total', () => {
-    expect(amountMatches(payment, 42.5, 'EUR')).toBe(true);
-    expect(amountMatches(payment, 42.499999, 'eur')).toBe(true);
-    expect(amountMatches({ ...payment, amount: { currency: 'EUR', value: '1.01' } }, 1.005, 'EUR')).toBe(true);
-  });
-
-  it('detects a cart that changed after paying', () => {
-    expect(amountMatches(payment, 50, 'EUR')).toBe(false);
-    expect(amountMatches(payment, 42.5, 'USD')).toBe(false);
-    expect(amountMatches(payment, undefined, 'EUR')).toBe(false);
-    expect(amountMatches({ id: 'tr_1', status: 'paid' }, 42.5, 'EUR')).toBe(false);
-  });
-
-  it('compares zero-decimal currencies without decimals', () => {
-    expect(amountMatches({ id: 'tr_1', status: 'paid', amount: { currency: 'JPY', value: '1500' } }, 1500, 'JPY')).toBe(
-      true,
-    );
-  });
-});
-
-describe('payment outcome', () => {
-  it('lets the order go ahead once paid or held', () => {
-    expect(isSettled('paid')).toBe(true);
-    expect(isSettled('authorized')).toBe(true);
-    expect(isSettled('pending')).toBe(false);
-    expect(isSettled('open')).toBe(false);
-    expect(returnOutcome('paid').kind).toBe('ready');
-    expect(returnOutcome('authorized').kind).toBe('ready');
-  });
-
-  it('tells the shopper a pending payment is being processed', () => {
-    expect(returnOutcome('pending')).toEqual({
-      kind: 'processing',
-      message: "Your payment is being processed. You'll receive an order confirmation by email once it's complete.",
+  it("doesn't place the order when the cart changed after paying", () => {
+    expect(onReturn(payment('paid', false))).toEqual({
+      kind: 'stop',
+      message: "Your cart changed after you paid, so your order wasn't placed. Contact the store before you pay again.",
     });
   });
 
   it.each([
-    ['open', "The payment wasn't completed. Place your order to try again."],
-    ['canceled', 'The payment was canceled. Place your order to try again.'],
-    ['expired', 'The payment expired. Place your order to try again.'],
-    ['failed', 'The payment failed. Place your order to try again, or choose another payment method.'],
-  ] as const)('asks the shopper to try again after %s', (status, message) => {
-    expect(returnOutcome(status)).toEqual({ kind: 'retry', message });
+    ['open', "The payment wasn't completed. You can try again."],
+    ['canceled', 'The payment was canceled. You can try again, or choose another payment method.'],
+    ['expired', 'The payment expired. You can try again.'],
+    ['failed', 'The payment failed. You can try again, or choose another payment method.'],
+    [
+      'pending',
+      "Your payment is being processed. You'll receive an order confirmation by email once it's complete.",
+    ],
+  ] as const)('tells the shopper what happened after %s', (status, message) => {
+    expect(onReturn(payment(status))).toEqual({ kind: 'stop', message });
   });
+});
+
+it('gives checkout the payment id under the method and the provider', () => {
+  expect(toBilling('tr_1')).toEqual({ mollie: { token: 'tr_1' }, intent: { mollie: { id: 'tr_1' } } });
 });

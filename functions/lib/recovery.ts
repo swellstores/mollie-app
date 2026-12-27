@@ -1,12 +1,16 @@
 import { sameAmount, toMollieAmount } from './amounts';
 import { getPayment, MollieApiError, type MolliePayment } from './mollie';
-import { formatAmount, orderNumber, PAYMENTS, type PaymentRecord } from './records';
+import { FIRST_CHECK_MS, formatAmount, orderNumber, PAYMENTS, type PaymentRecord } from './records';
 
 /** Leave a paid payment alone this long, so the shopper's own checkout can place the order first. */
 export const GRACE_MS = 10 * 60 * 1000;
 /** Follow up payments started in this window. Bank transfers can stay pending for days. */
 export const LOOKBACK_MS = 14 * 24 * 60 * 60 * 1000;
-/** Payments checked per run, and the time after which a run stops starting new checks (function limit is 10s). */
+/** Longest wait between two checks of a payment that's still open or pending. */
+export const MAX_CHECK_MS = 6 * 60 * 60 * 1000;
+/** The hourly backup takes payments whose own check is this late. */
+export const OVERDUE_MS = 30 * 60 * 1000;
+/** Payments checked per backup run, and the time after which a run stops starting new checks (function limit is 10s). */
 export const MAX_PER_RUN = 10;
 export const TIME_BUDGET_MS = 6000;
 
@@ -63,6 +67,12 @@ async function unmatched(
   return 'unmatched' as const;
 }
 
+/** Look again later: as long after now as the payment is old, so new payments are checked often and old ones rarely. */
+function nextCheck(record: PaymentRecord): string {
+  const age = now().getTime() - new Date(record.date_created).getTime();
+  return new Date(now().getTime() + Math.min(Math.max(age, FIRST_CHECK_MS), MAX_CHECK_MS)).toISOString();
+}
+
 /** Decide what to do with one pending payment, and do it. */
 export async function followUp(swell: SwellAPI, apiKey: string, record: PaymentRecord): Promise<Outcome> {
   let payment: MolliePayment;
@@ -93,7 +103,7 @@ export async function followUp(swell: SwellAPI, apiKey: string, record: PaymentR
   }
 
   if (payment.status !== 'paid' && payment.status !== 'authorized') {
-    if (payment.status !== record.mollie_status) await update(swell, record, { mollie_status: payment.status });
+    await update(swell, record, { mollie_status: payment.status, date_next_check: nextCheck(record) });
     return 'waiting';
   }
 
@@ -106,7 +116,21 @@ export async function followUp(swell: SwellAPI, apiKey: string, record: PaymentR
       paid?: boolean;
       grand_total?: number;
       currency?: string;
+      billing?: { method?: string; intent?: { mollie?: { id?: string } } };
     } | null;
+    const { method, intent } = order?.billing ?? {};
+    const paidOtherwise = method && method !== 'mollie';
+    const paidByAnother = intent?.mollie?.id && intent.mollie.id !== payment.id;
+    if (order?.paid === true && (paidOtherwise || paidByAnother)) {
+      return unmatched(
+        swell,
+        record,
+        payment,
+        'Paid twice',
+        `Order #${order.number} was paid with ${paidOtherwise ? 'another payment method' : 'another Mollie payment'}. Refund this one in Mollie.`,
+        cart.order_id,
+      );
+    }
     // Only an explicit paid: true counts as paid.
     if (order && order.paid !== true) {
       // Checkout placed the order, but its payment was rejected (e.g. the cart grew after paying).
@@ -134,10 +158,13 @@ export async function followUp(swell: SwellAPI, apiKey: string, record: PaymentR
   }
 
   const paidAt = payment.paidAt ?? record.date_paid ?? now().toISOString();
-  if (now().getTime() - new Date(paidAt).getTime() < GRACE_MS) {
-    if (!record.date_paid || record.mollie_status !== payment.status) {
-      await update(swell, record, { mollie_status: payment.status, date_paid: paidAt });
-    }
+  const graceEnds = new Date(paidAt).getTime() + GRACE_MS;
+  if (now().getTime() < graceEnds) {
+    await update(swell, record, {
+      mollie_status: payment.status,
+      date_paid: paidAt,
+      date_next_check: new Date(graceEnds).toISOString(),
+    });
     return 'waiting';
   }
 
@@ -193,13 +220,24 @@ export async function followUp(swell: SwellAPI, apiKey: string, record: PaymentR
   return 'recovered';
 }
 
-/** Follow up pending payments, oldest first, within the time budget. One failure doesn't stop the others. */
+/**
+ * Backup for payments whose own check (functions/check-payment.ts) was lost or kept failing: follow them up, the most
+ * overdue first, within the time budget. One failure doesn't stop the others.
+ */
 export async function recoverPayments(swell: SwellAPI, apiKey: string): Promise<RecoverySummary> {
   const started = Date.now();
   const since = new Date(Date.now() - LOOKBACK_MS).toISOString();
   const list = (await swell.get(PAYMENTS, {
-    where: { resolution: 'pending', date_created: { $gte: since } },
-    sort: 'date_created asc',
+    where: {
+      resolution: 'pending',
+      date_created: { $gte: since },
+      // Records saved before this field existed have no check date.
+      $or: [
+        { date_next_check: { $lt: new Date(Date.now() - OVERDUE_MS).toISOString() } },
+        { date_next_check: null },
+      ],
+    },
+    sort: 'date_next_check asc',
     limit: MAX_PER_RUN,
   })) as { results?: PaymentRecord[] } | null;
 

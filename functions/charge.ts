@@ -1,6 +1,5 @@
 import { sameAmount, toMollieAmount, type MollieAmount } from './lib/amounts';
-import { capturePayment, getPayment, isPaymentId, type MolliePaymentStatus } from './lib/mollie';
-import { markCompleted } from './lib/records';
+import { capturePayment, getPayment, isPaymentId, type MolliePayment, type MolliePaymentStatus } from './lib/mollie';
 import { mollieSettings } from './lib/settings';
 
 export const config: SwellConfig = {
@@ -8,7 +7,7 @@ export const config: SwellConfig = {
   description: 'Confirm the Mollie payment when the order is placed, then capture it if it was only held',
   model: {
     events: ['after:payment.charge'],
-    fields: ['success', 'error', 'transaction_id'],
+    fields: ['success', 'error', 'transaction_id', 'captured'],
   },
 };
 
@@ -19,6 +18,7 @@ interface ChargeInput {
   transaction_id?: string;
   intent?: { mollie?: { id?: string } };
   mollie?: { token?: string };
+  cart_id?: string;
   order_id?: string;
 }
 
@@ -44,6 +44,22 @@ function paymentId(input: ChargeInput): string | undefined {
 }
 
 /**
+ * The payment id comes from the cart's billing, which the shopper's browser can write: a payment made for another cart
+ * must not pay for this one. A payment the first call accepted (now the Swell payment's transaction id) was checked then.
+ */
+async function assertOwnPayment(swell: SwellAPI, input: ChargeInput, payment: MolliePayment): Promise<void> {
+  if (input.transaction_id === payment.id) return;
+  let cartId = input.cart_id;
+  if (!cartId && input.order_id) {
+    const order = (await swell.get(`/orders/${input.order_id}`)) as { cart_id?: string } | null;
+    cartId = order?.cart_id;
+  }
+  if (!cartId || payment.metadata?.cart_id !== String(cartId)) {
+    throw new Error('This Mollie payment belongs to another cart.');
+  }
+}
+
+/**
  * Swell may call this twice per order (captured: false to confirm, then captured: true to capture) or
  * only once with captured: true, so every call checks the amount itself. Mollie payments are created
  * and paid on Mollie's page before the order exists: this never creates a payment, it only checks
@@ -60,6 +76,8 @@ export default async function (req: SwellRequest) {
     const settings = await mollieSettings(req.swell);
     const payment = await getPayment(settings.apiKey, id);
     const requested = toMollieAmount(input.amount, input.currency);
+
+    await assertOwnPayment(req.swell, input, payment);
 
     if (payment.status !== 'paid' && payment.status !== 'authorized') {
       throw new Error(notPaid(payment.status));
@@ -90,8 +108,9 @@ export default async function (req: SwellRequest) {
       if (capture.status === 'failed') throw new Error('Mollie could not capture the payment.');
     }
 
-    await markCompleted(req.swell, payment.id, { orderId: input.order_id, mollieStatus: payment.status });
-    return { success: true, transaction_id: payment.id };
+    // Mollie already took the money of a paid payment, whether or not Swell asked for the capture.
+    const captured = payment.status === 'paid' || input.captured !== false;
+    return { success: true, transaction_id: payment.id, captured };
   } catch (error) {
     return { success: false, error: { message: error instanceof Error ? error.message : String(error) } };
   }

@@ -20,6 +20,9 @@ export interface PaymentRecord {
   date_paid?: string;
 }
 
+/** First check of a new payment: by then most shoppers have paid and come back, or left. */
+export const FIRST_CHECK_MS = 15 * 60 * 1000;
+
 export function formatAmount(amount: MollieAmount): string {
   return `${amount.currency} ${amount.value}`;
 }
@@ -42,17 +45,11 @@ export async function recordNewPayment(
       resolution: 'pending',
       amount_display: formatAmount(payment.amount),
       mollie_url: payment.dashboardUrl ?? undefined,
+      date_next_check: new Date(Date.now() + FIRST_CHECK_MS).toISOString(),
     });
   } catch {
     // Ignore: the payment itself works without the record; only the safety net loses track of it.
   }
-}
-
-export async function findRecord(swell: SwellAPI, mollieId: string): Promise<PaymentRecord | null> {
-  const result = (await swell.get(PAYMENTS, { where: { mollie_id: mollieId }, limit: 1 })) as {
-    results?: PaymentRecord[];
-  } | null;
-  return result?.results?.[0] ?? null;
 }
 
 /** Order number for display, or undefined when it can't be read. */
@@ -63,26 +60,5 @@ export async function orderNumber(swell: SwellAPI, orderId: string | undefined):
     return order?.number ? `#${order.number}` : undefined;
   } catch {
     return undefined;
-  }
-}
-
-/** Checkout placed the order for this payment: mark its record completed. Never throws. */
-export async function markCompleted(
-  swell: SwellAPI,
-  mollieId: string,
-  details: { orderId?: string; mollieStatus: string },
-): Promise<void> {
-  try {
-    const record = await findRecord(swell, mollieId);
-    if (!record || record.resolution !== 'pending') return;
-    await swell.put(`${PAYMENTS}/${record.id}`, {
-      resolution: 'completed',
-      mollie_status: details.mollieStatus,
-      order_id: details.orderId,
-      order_number: await orderNumber(swell, details.orderId),
-      date_resolved: new Date(Date.now()).toISOString(),
-    });
-  } catch {
-    // Ignore: the cron will find the order through the cart and mark it then.
   }
 }

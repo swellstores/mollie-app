@@ -2,6 +2,7 @@ import { toMollieAmount } from './lib/amounts';
 import { buildAddress, buildLines, type LinesCart } from './lib/lines';
 import { createPayment, MollieApiError } from './lib/mollie';
 import { recordNewPayment } from './lib/records';
+import { returnUrl } from './lib/return-url';
 import { mollieSettings, paymentDescription } from './lib/settings';
 
 export const config: SwellConfig = {
@@ -15,17 +16,6 @@ export const config: SwellConfig = {
 
 interface IntentInput {
   cart_id?: string;
-  redirect_url?: string;
-}
-
-function validRedirectUrl(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : null;
-  } catch {
-    return null;
-  }
 }
 
 function optional<K extends string, V>(key: K, value: V | undefined): Partial<Record<K, V>> {
@@ -39,25 +29,24 @@ export default async function (req: SwellRequest) {
   try {
     const cartId = typeof intent.cart_id === 'string' ? intent.cart_id : '';
     if (!cartId) throw new Error('Missing cart.');
-    const redirectUrl = validRedirectUrl(intent.redirect_url);
-    if (!redirectUrl) throw new Error('Missing or invalid return address.');
 
     const settings = await mollieSettings(swell);
 
     // The amount always comes from the cart on the server, never from the browser.
     const cart = (await swell.get(`/carts/${cartId}`, { expand: ['items.product', 'items.variant', 'account'] })) as
-      | (LinesCart & { id?: string })
+      | (LinesCart & { id?: string; checkout_url?: string })
       | null;
     if (!cart?.id) throw new Error('Cart not found.');
 
     const total = cart.capture_total ?? cart.grand_total ?? 0;
     if (!(total > 0)) throw new Error('There is nothing to pay for this cart.');
     if (!cart.currency) throw new Error('The cart has no currency.');
+    if (!cart.checkout_url) throw new Error('The cart has no checkout address.');
 
     const basics = {
       amount: toMollieAmount(total, cart.currency),
       description: paymentDescription(settings.paymentDescription, req.store?.url),
-      redirectUrl,
+      redirectUrl: returnUrl(cart.checkout_url),
       metadata: { cart_id: cart.id, store_id: req.store?.id ?? '' },
     };
     // Lines and addresses let Mollie offer Klarna, in3 and Riverty. They're optional for other methods.
@@ -80,6 +69,9 @@ export default async function (req: SwellRequest) {
 
     if (!payment.checkoutUrl) throw new Error("Mollie didn't return a payment page.");
 
+    // The cart keeps its payment: get-intent.ts reads it when the shopper pays again or comes back.
+    await swell.put(`/carts/${cart.id}`, { billing: { method: 'mollie', intent: { mollie: { id: payment.id } } } });
+
     // Remember the payment for the safety net (shoppers who pay and close the page).
     await recordNewPayment(swell, payment, {
       cartId: cart.id,
@@ -88,7 +80,7 @@ export default async function (req: SwellRequest) {
       mode: settings.mode,
     });
 
-    return { result: { id: payment.id, status: payment.status, checkout_url: payment.checkoutUrl } };
+    return { result: { id: payment.id, checkout_url: payment.checkoutUrl } };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   }

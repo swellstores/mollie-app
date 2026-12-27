@@ -3,15 +3,22 @@ import { createMockRequest } from '../helpers/mock-request';
 import handler, { config } from '../../functions/create-intent';
 
 const TEST_KEY = 'test_dHar4XY7LxsDOtmnkVtjNVWXLSlXsM';
-const RETURN_URL = 'https://shop.example.com/checkout/abc?mollie_return=1';
+const RETURN_URL = 'https://shop.example.com/checkout/abc/payment?mollie_return=1';
 
-const CART = { id: 'cart_1', currency: 'EUR', capture_total: 42.5, grand_total: 45 };
+const CART = {
+  id: 'cart_1',
+  currency: 'EUR',
+  capture_total: 42.5,
+  grand_total: 45,
+  checkout_url: 'https://shop.example.com/checkout/abc',
+};
 
 function swellMock({ cart = CART as object | null, apiKey = TEST_KEY as string | null } = {}) {
   return {
     settings: vi.fn().mockResolvedValue(apiKey ? { mollie: { api_key: apiKey, payment_description: '' } } : {}),
     get: vi.fn().mockResolvedValue(cart),
     post: vi.fn().mockResolvedValue({ id: 'record_1' }),
+    put: vi.fn().mockResolvedValue({}),
   };
 }
 
@@ -47,6 +54,7 @@ async function run(swell: ReturnType<typeof swellMock>, intent: object) {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -61,12 +69,11 @@ describe('create-intent', () => {
     const fetchMock = mollieCreated();
     const swell = swellMock();
 
-    const response = await run(swell, { cart_id: 'cart_1', redirect_url: RETURN_URL });
+    const response = await run(swell, { cart_id: 'cart_1' });
 
     expect(response).toEqual({
       result: {
         id: 'tr_WDqYK6vllg',
-        status: 'open',
         checkout_url: 'https://www.mollie.com/checkout/select-method/WDqYK6vllg',
       },
     });
@@ -92,7 +99,7 @@ describe('create-intent', () => {
       billing: { first_name: 'Sam', last_name: 'Jansen', address1: 'Damrak 1', city: 'Amsterdam', zip: '1012 LG', country: 'nl' },
       account: { email: 'sam@example.com' },
     };
-    await run(swellMock({ cart }), { cart_id: 'cart_1', redirect_url: RETURN_URL });
+    await run(swellMock({ cart }), { cart_id: 'cart_1' });
 
     const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
     expect(body.lines).toEqual([
@@ -120,7 +127,7 @@ describe('create-intent', () => {
   it('leaves lines out when they would not add up to the amount', async () => {
     const fetchMock = mollieCreated();
     const cart = { ...CART, items: [{ quantity: 1, price: 30, product: { name: 'Mug' } }] }; // 30 != 42.50
-    await run(swellMock({ cart }), { cart_id: 'cart_1', redirect_url: RETURN_URL });
+    await run(swellMock({ cart }), { cart_id: 'cart_1' });
     const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
     expect(body).not.toHaveProperty('lines');
   });
@@ -142,7 +149,7 @@ describe('create-intent', () => {
       }),
     );
     const cart = { ...CART, items: [{ quantity: 1, price: 42.5, product: { name: 'Mug' } }], account: { email: 'sam@example.com' } };
-    const response = await run(swellMock({ cart }), { cart_id: 'cart_1', redirect_url: RETURN_URL });
+    const response = await run(swellMock({ cart }), { cart_id: 'cart_1' });
 
     expect(response).toHaveProperty('result.id', 'tr_WDqYK6vllg');
     expect(bodies).toHaveLength(2);
@@ -152,8 +159,9 @@ describe('create-intent', () => {
 
   it('records the payment for the safety net', async () => {
     mollieCreated();
+    vi.spyOn(Date, 'now').mockReturnValue(new Date('2026-10-02T10:00:00.000Z').getTime());
     const swell = swellMock();
-    await run(swell, { cart_id: 'cart_1', redirect_url: RETURN_URL });
+    await run(swell, { cart_id: 'cart_1' });
 
     expect(swell.post).toHaveBeenCalledWith('/mollie-payments', {
       mollie_id: 'tr_WDqYK6vllg',
@@ -166,6 +174,7 @@ describe('create-intent', () => {
       resolution: 'pending',
       amount_display: 'EUR 42.50',
       mollie_url: 'https://my.mollie.com/dashboard/org_1/payments/tr_WDqYK6vllg',
+      date_next_check: '2026-10-02T10:15:00.000Z',
     });
   });
 
@@ -173,39 +182,44 @@ describe('create-intent', () => {
     mollieCreated();
     const swell = swellMock();
     swell.post.mockRejectedValue(new Error('Collection unavailable'));
-    const response = await run(swell, { cart_id: 'cart_1', redirect_url: RETURN_URL });
+    const response = await run(swell, { cart_id: 'cart_1' });
     expect(response).toHaveProperty('result.checkout_url');
   });
 
   it('charges the amount from the cart, not from the browser', async () => {
     const fetchMock = mollieCreated();
-    await run(swellMock(), { cart_id: 'cart_1', redirect_url: RETURN_URL, amount: 1 });
+    await run(swellMock(), { cart_id: 'cart_1', amount: 1 });
     const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
     expect(body.amount.value).toBe('42.50');
   });
 
   it('falls back to the grand total when the cart has no capture total', async () => {
     const fetchMock = mollieCreated();
-    await run(swellMock({ cart: { id: 'cart_1', currency: 'EUR', grand_total: 45 } }), {
-      cart_id: 'cart_1',
-      redirect_url: RETURN_URL,
-    });
+    await run(swellMock({ cart: { ...CART, capture_total: undefined } }), { cart_id: 'cart_1' });
     const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
     expect(body.amount.value).toBe('45.00');
   });
 
+  it('saves the payment on the cart, for the shopper who pays again or comes back', async () => {
+    mollieCreated();
+    const swell = swellMock();
+    await run(swell, { cart_id: 'cart_1' });
+    expect(swell.put).toHaveBeenCalledWith('/carts/cart_1', {
+      billing: { method: 'mollie', intent: { mollie: { id: 'tr_WDqYK6vllg' } } },
+    });
+  });
+
   it.each([
-    [{ redirect_url: RETURN_URL }, 'Missing cart.'],
-    [{ cart_id: 'cart_1' }, 'Missing or invalid return address.'],
-    [{ cart_id: 'cart_1', redirect_url: 'javascript:alert(1)' }, 'Missing or invalid return address.'],
-  ])('rejects incomplete input %j', async (intent, error) => {
+    [{}, CART, 'Missing cart.'],
+    [{ cart_id: 'cart_1' }, { ...CART, checkout_url: undefined }, 'The cart has no checkout address.'],
+  ])('rejects incomplete input %j', async (intent, cart, error) => {
     const fetchMock = mollieCreated();
-    await expect(run(swellMock(), intent)).resolves.toEqual({ error });
+    await expect(run(swellMock({ cart }), intent)).resolves.toEqual({ error });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('explains a missing API key', async () => {
-    const response = await run(swellMock({ apiKey: null }), { cart_id: 'cart_1', redirect_url: RETURN_URL });
+    const response = await run(swellMock({ apiKey: null }), { cart_id: 'cart_1' });
     expect(response).toEqual({
       error: 'Mollie is not connected. Add your Mollie API key in the Mollie app settings.',
     });
@@ -213,11 +227,11 @@ describe('create-intent', () => {
 
   it('rejects a missing cart or an empty cart total', async () => {
     mollieCreated();
-    await expect(run(swellMock({ cart: null }), { cart_id: 'x', redirect_url: RETURN_URL })).resolves.toEqual({
+    await expect(run(swellMock({ cart: null }), { cart_id: 'x' })).resolves.toEqual({
       error: 'Cart not found.',
     });
     await expect(
-      run(swellMock({ cart: { ...CART, capture_total: 0 } }), { cart_id: 'cart_1', redirect_url: RETURN_URL }),
+      run(swellMock({ cart: { ...CART, capture_total: 0 } }), { cart_id: 'cart_1' }),
     ).resolves.toEqual({ error: 'There is nothing to pay for this cart.' });
   });
 
@@ -229,14 +243,14 @@ describe('create-intent', () => {
           new Response(JSON.stringify({ status: 422, detail: 'The amount is lower than the minimum' }), { status: 422 }),
       ),
     );
-    await expect(run(swellMock(), { cart_id: 'cart_1', redirect_url: RETURN_URL })).resolves.toEqual({
+    await expect(run(swellMock(), { cart_id: 'cart_1' })).resolves.toEqual({
       error: 'Mollie API 422: The amount is lower than the minimum.',
     });
   });
 
   it('fails when Mollie returns no payment page', async () => {
     mollieCreated({ _links: {} });
-    await expect(run(swellMock(), { cart_id: 'cart_1', redirect_url: RETURN_URL })).resolves.toEqual({
+    await expect(run(swellMock(), { cart_id: 'cart_1' })).resolves.toEqual({
       error: "Mollie didn't return a payment page.",
     });
   });
