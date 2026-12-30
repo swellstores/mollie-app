@@ -92,7 +92,7 @@ When you get an "Action needed" email, open the payment from the link in it. It 
 
 | Location | What it shows |
 |---|---|
-| Apps > Mollie > Settings > Status > View payments | Every Mollie payment started at checkout, with its amount, outcome, a short reason and its order. The **Needs attention** tab shows the payments you need to act on. Open a payment for the full note and an **Open in Mollie** link. |
+| Apps > Mollie > ••• > View payments | Every Mollie payment started at checkout, with its amount, outcome, a short reason and its order. The **Needs attention** tab shows the payments you need to act on. Open a payment for the full note and an **Open in Mollie** link. |
 | Order page | Mollie payments and refunds, with Mollie's payment id (`tr_…`) or refund id (`re_…`) as the transaction id. |
 | Apps > Mollie > Settings | Your API key and payment description, and the **Status** panel. |
 | Settings > Notifications | The "Action needed" email sent to store admins, which you can edit. |

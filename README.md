@@ -52,13 +52,13 @@ The app looks each payment up on Mollie 15 minutes after it starts, then at grow
 | Canceled, expired or failed on Mollie | Marks it **Not paid**. |
 | Still open or pending | Checks again later. |
 
-- **In the dashboard:** Apps → Mollie → Settings → Status → **View payments**, with a **Needs attention** tab. The list shows each payment's outcome, a short reason, and the order. Open a payment for the full note and a link to it in Mollie.
+- **In the dashboard:** Apps → Mollie → **•••** → **View payments**, with a **Needs attention** tab. The list shows each payment's outcome, a short reason, and the order. Open a payment for the full note and a link to it in Mollie.
 - **Email:** "Action needed: a Mollie payment of EUR … has no paid order", sent to the store admins. Edit it under Settings → Notifications.
 - **Status:** Apps → Mollie → Settings → **Status** shows how many payments need attention.
 - **Implemented by:** `functions/check-payment.ts` (runs at each record's `date_next_check`), `functions/check-payments.ts` (hourly backup for missed checks), `functions/lib/recovery.ts`, the `mollie-payments` collection, and `notifications/unmatched-payment`.
 
 ### Connection status
-Apps → Mollie → Settings → **Status** shows whether the API key works (and whether it's a test or live key), which payment methods your Mollie account has turned on, how many payments need attention, and when the app last checked. It updates every hour, and when you click **Test connection** under the API key.
+Apps → Mollie → Settings → **Status** shows whether the API key works (and whether it's a test or live key), which payment methods your Mollie account has turned on, how many payments need attention, and when the app last checked. It updates every hour, and when you click **Test connection** in the app's **•••** menu.
 
 - **Implemented by:** `functions/lib/connection.ts`, used by `functions/test-connection.ts` and `functions/check-payments.ts`.
 
@@ -67,7 +67,7 @@ Apps → Mollie → Settings → **Status** shows whether the API key works (and
 1. **Get a Mollie account** at [mollie.com](https://www.mollie.com). Test payments work right away; live payments need Mollie's onboarding (business verification).
 2. **Create an API key in Mollie:** Developers → **API keys** → create a **Standard API key** for your website profile, in **Test** mode for testing (`test_…`) or **Live** mode for real payments (`live_…`). Copy it straight away; Mollie only shows it once.
 3. **Install the app** from the Swell App Store.
-4. **Add the key:** Apps → **Mollie** → Settings → paste it into **API key**, save, and click **Test connection**. It should say "Connected in test mode" (or live) and list your payment methods.
+4. **Add the key:** Apps → **Mollie** → Settings → paste it into **API key**, save, and choose **Test connection** from the **•••** menu at the top. It should say "Connected in test mode" (or live) and list your payment methods.
 5. **Turn Mollie on at checkout:** Settings → **Payments** → **Mollie** → **Save**, and make sure it's enabled. Until you save it there, checkout doesn't offer Mollie.
 6. **Choose payment methods in Mollie:** Settings → Website profiles → **Payment methods**. Shoppers see whichever of these Mollie offers for their currency and amount.
 7. **Place a test order** in your test environment and pay with Mollie's test page, where you choose the result (paid, failed, canceled…).

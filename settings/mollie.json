@@ -9,13 +9,18 @@
       "function": "test-connection",
       "loading_label": "Testing…",
       "hint": "Checks the API key and lists your Mollie payment methods"
+    },
+    {
+      "id": "view_payments",
+      "label": "View payments",
+      "link": "/collections/apps.mollie.mollie-payments"
     }
   ],
   "fields": [
     {
       "id": "api_key",
       "label": "API key",
-      "type": "short_text",
+      "type": "secret",
       "placeholder": "test_… or live_…",
       "description": "From your Mollie dashboard: Developers → API keys. Use the test key in your Swell test environment and the live key in live."
     },
