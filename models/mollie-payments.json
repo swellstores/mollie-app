@@ -15,7 +15,7 @@
     "source": {
       "type": "string",
       "immutable": true,
-      "description": "Who created the record. The app sets 'checkout'; records without it are rejected (functions/reject-manual-payments.ts)."
+      "description": "Who created the record. The app sets 'checkout'."
     },
     "mode": {
       "type": "string",

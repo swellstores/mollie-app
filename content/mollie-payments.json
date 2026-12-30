@@ -2,7 +2,7 @@
   "$schema": "https://json.swell.store/content.json",
   "collection": "mollie-payments",
   "label": "Mollie payments",
-  "description": "Payments started with Mollie at checkout. If a shopper pays but closes the page before returning, the app creates their order, usually within 15 minutes. When it can't, the payment appears under Needs attention.",
+  "description": "Payments started with Mollie at checkout.",
   "fields": [
     {
       "id": "mollie_id",
@@ -88,10 +88,6 @@
   "views": [
     {
       "id": "list",
-      "nav": {
-        "parent": "orders",
-        "label": "Mollie payments"
-      },
       "sort": {
         "date_created": "desc"
       },
@@ -123,8 +119,7 @@
         {
           "id": "reason"
         }
-      ],
-      "actions": []
+      ]
     },
     {
       "id": "edit",
@@ -169,15 +164,6 @@
         },
         {
           "id": "mollie_url"
-        }
-      ]
-    },
-    {
-      "id": "new",
-      "fields": [
-        {
-          "id": "mollie_id",
-          "description": "Payments are added automatically at checkout."
         }
       ]
     }

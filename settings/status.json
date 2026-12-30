@@ -22,6 +22,12 @@
       "readonly": true
     },
     {
+      "id": "view_payments",
+      "label": "View payments",
+      "type": "action",
+      "link": "/collections/apps.mollie.mollie-payments"
+    },
+    {
       "id": "last_checked",
       "label": "Last checked",
       "type": "short_text",

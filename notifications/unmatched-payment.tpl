@@ -16,7 +16,7 @@
     {% endif %}
   </table>
 
-  <p><strong>What to do:</strong> create the order by hand in your Swell dashboard, or refund the shopper in Mollie. Then open <em>Orders → Mollie payments</em>, find this payment under <em>Needs attention</em> and set its outcome to <em>Resolved</em>.</p>
+  <p><strong>What to do:</strong> create the order by hand in your Swell dashboard, or refund the shopper in Mollie. Then <a href="{{ app.admin_url | split: '/apps/' | first }}/collections/apps.mollie.mollie-payments/{{ id }}" style="color: #0a66c2;">open this payment in Swell</a> and set its outcome to <em>Resolved</em>.</p>
 
   {% if mollie_url %}
   <p><a href="{{ mollie_url }}" style="color: #0a66c2;">Open the payment in Mollie</a></p>

@@ -14,12 +14,11 @@ Add Mollie to your Swell checkout in a few minutes. Shoppers choose Mollie, pay 
 
 - Every payment is checked with Mollie before an order is marked paid, and the amount must match the order exactly.
 - Card details and bank logins never touch your store: shoppers pay on Mollie's page.
-- If a shopper pays but closes the page before returning, the app creates their order automatically. Anything it can't sort out lands in a **Needs attention** list, and you get an email.
+- If a shopper pays but closes the page before returning, the app creates their order automatically. If it can't, you get an email with the reason.
 
 ## Everything from your Swell dashboard
 
 - **Refund** in full or in part from the order page.
-- **Mollie payments** under Orders shows every payment and what happened to it.
 - A **status panel** shows that your Mollie connection works and which methods are turned on.
 
 Test with Mollie's test mode first, then switch to your live key when you're ready.

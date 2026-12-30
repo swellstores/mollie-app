@@ -86,13 +86,13 @@ Sometimes a shopper pays on Mollie's page and closes it before returning to your
 | Canceled, expired or failed on Mollie | Marks the payment **Not paid**. |
 | Still open or pending | Checks again in 5 minutes. |
 
-When you get an "Action needed" email, open **Orders > Mollie payments > Needs attention**. Each payment shows why it needs attention and links to it in Mollie. Either create the order by hand or refund the shopper in Mollie, then set the payment's outcome to **Resolved**.
+When you get an "Action needed" email, open the payment from the link in it. It shows why it needs attention and links to the payment in Mollie. Either create the order by hand or refund the shopper in Mollie, then set the payment's outcome to **Resolved**.
 
 ## In the dashboard
 
 | Location | What it shows |
 |---|---|
-| Orders > Mollie payments | Every Mollie payment started at checkout, with its amount, outcome, a short reason and its order. The **Needs attention** tab shows the payments you need to act on. Open a payment for the full note and an **Open in Mollie** link. |
+| Apps > Mollie > Settings > Status > View payments | Every Mollie payment started at checkout, with its amount, outcome, a short reason and its order. The **Needs attention** tab shows the payments you need to act on. Open a payment for the full note and an **Open in Mollie** link. |
 | Order page | Mollie payments and refunds, with Mollie's payment id (`tr_…`) or refund id (`re_…`) as the transaction id. |
 | Apps > Mollie > Settings | Your API key and payment description, and the **Status** panel. |
 | Settings > Notifications | The "Action needed" email sent to store admins, which you can edit. |
@@ -125,7 +125,6 @@ The **Status** panel is read-only and updates every 5 minutes:
 - Subscriptions aren't supported. Mollie isn't offered for carts with subscription products.
 - Refunds made in your Mollie dashboard aren't copied to Swell.
 - If a shopper starts a second Mollie payment for the same cart, for example after going back, only the payment that matches the cart total is used. A paid payment that doesn't match shows under **Needs attention**.
-- The dashboard shows a **New mollie payment** button on the Mollie payments page. Records added by hand are saved as **Not paid** and ignored.
 - The API key is visible to store admins in the app settings.
 
 ## Troubleshooting
@@ -144,7 +143,7 @@ Mollie only shows methods that are turned on for your website profile and that w
 
 ### A shopper paid but there's no order
 
-Wait up to 15 minutes for the app to create it. If the payment shows under **Orders > Mollie payments > Needs attention**, follow the reason shown there.
+Wait up to 15 minutes for the app to create it. If the app can't, store admins get an "Action needed" email. Open the payment from that email and follow the reason shown there.
 
 ## Uninstalling
 

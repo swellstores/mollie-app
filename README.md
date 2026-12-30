@@ -52,7 +52,7 @@ The app looks each payment up on Mollie 15 minutes after it starts, then at grow
 | Canceled, expired or failed on Mollie | Marks it **Not paid**. |
 | Still open or pending | Checks again later. |
 
-- **In the dashboard:** Orders → **Mollie payments**, with a **Needs attention** tab. The list shows each payment's outcome, a short reason, and the order. Open a payment for the full note and a link to it in Mollie.
+- **In the dashboard:** Apps → Mollie → Settings → Status → **View payments**, with a **Needs attention** tab. The list shows each payment's outcome, a short reason, and the order. Open a payment for the full note and a link to it in Mollie.
 - **Email:** "Action needed: a Mollie payment of EUR … has no paid order", sent to the store admins. Edit it under Settings → Notifications.
 - **Status:** Apps → Mollie → Settings → **Status** shows how many payments need attention.
 - **Implemented by:** `functions/check-payment.ts` (runs at each record's `date_next_check`), `functions/check-payments.ts` (hourly backup for missed checks), `functions/lib/recovery.ts`, the `mollie-payments` collection, and `notifications/unmatched-payment`.
@@ -86,7 +86,7 @@ Swell's test and live environments have separate settings, so repeat steps 4 and
 
 - **Orders arrive as usual.** Mollie orders show **Mollie** as the payment method, with the Mollie payment id as the transaction id.
 - **Refund from Swell**, not from Mollie, so the order's payment status stays right. A refund made in Mollie's dashboard isn't copied to Swell.
-- **Check Orders → Mollie payments → Needs attention** when you get an "Action needed" email. Each payment shows why it needs attention. Typically, either create the order by hand or refund the shopper in Mollie (use the **Open in Mollie** link), then set the payment's outcome to **Resolved**.
+- **When you get an "Action needed" email,** open the payment from the link in it. The payment shows why it needs attention. Typically, either create the order by hand or refund the shopper in Mollie (use the **Open in Mollie** link), then set the payment's outcome to **Resolved**.
 - **Methods and fees** are managed in your Mollie dashboard. Turning a method on or off there takes effect at checkout right away.
 
 ## Limits and known issues
@@ -96,7 +96,6 @@ Swell's test and live environments have separate settings, so repeat steps 4 and
 - **Pay-later methods** (Klarna, in3, Riverty, Billie) depend on your Mollie account. Mollie only offers them in some countries.
 - **Card payments are captured immediately** by Mollie. The app supports authorize-then-capture, but doesn't ask Mollie to hold card payments.
 - **Subscriptions** aren't supported: Mollie isn't offered for carts with subscription products.
-- **Payment records can look editable.** Swell apps can't hide the "New mollie payment" button. Records added by hand are saved as **Not paid** and ignored by the safety net.
 - **One payment at a time:** if a shopper starts a second Mollie payment for the same cart (for example after going back), only the payment that matches the cart total is used. A paid payment that doesn't match shows under **Needs attention**.
 
 ## Development
@@ -119,10 +118,10 @@ npm test
 |---|---|
 | `swell.json` | App manifest with one payment extension, `mollie` |
 | `components/` | `MolliePayment.tsx` (checkout component) and `lib/checkout.ts` (browser-safe helpers) |
-| `functions/` | `create-intent`, `get-intent`, `charge`, `refund` (payment hooks), `check-payment` (each payment's own check), `check-payments` (hourly cron), `test-connection` (settings action), `reject-manual-payments` (`before:mollie-payment.created`) |
+| `functions/` | `create-intent`, `get-intent`, `charge`, `refund` (payment hooks), `check-payment` (each payment's own check), `check-payments` (hourly cron), `test-connection` (settings action) |
 | `functions/lib/` | Mollie API client, amounts, order lines, payment records, safety net, connection check, return address, settings, status |
 | `models/` | `mollie-payments` collection |
-| `content/` | The Mollie payments dashboard page |
+| `content/` | The list of Mollie payments, opened from the Status panel and the email |
 | `settings/` | `mollie` (API key, description) and `status` (read-only, written by the app) |
 | `notifications/` | `unmatched-payment`, the "Action needed" email to store admins |
 | `assets/` | `icon.png`; gallery images in `assets/images/`, listed in `swell.json` |
@@ -136,7 +135,6 @@ npm test
 - **Handlers use `useLayoutEffect`:** checkout sends `redirect` as soon as the component is ready, which is before `useEffect` runs. A handler registered there misses the event, and a paid order isn't placed.
 - **Why there's a "Continue to Mollie" step:** the component runs in a frame, and browsers only let a frame send the whole page elsewhere from a click inside the frame.
 - **The payment id on the cart isn't trusted:** the shopper's browser can write the cart's billing, so `charge.ts` checks that the Mollie payment was made for the order's cart.
-- **Hooks can't cancel creates:** a `before:*.created` hook's error doesn't stop the record being saved, so `reject-manual-payments` changes the record instead.
 - **No Mollie webhook:** the order is placed when the shopper returns, and each payment has its own scheduled check, so the app doesn't need Mollie to call it.
 - **CLI validation:** `swell schema <type> <file>` currently fails on every file; validate against `swell schema <type> --format=json-schema-bundle` with ajv instead.
 
