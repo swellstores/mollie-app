@@ -228,7 +228,7 @@ describe('followUp: paid payments', () => {
   });
 
   it('gives the shopper time to return before creating the order', async () => {
-    mollie({ tr_1: { status: 'paid', paidAt: PAID_JUST_NOW } });
+    mollie({ tr_1: { status: 'paid', paidAt: PAID_JUST_NOW.replace('.000Z', '+00:00') } });
     const swell = swellMock({ carts: { cart_1: CART } });
     await expect(follow(swell)).resolves.toBe('waiting');
     expect(saved(swell)).toEqual({

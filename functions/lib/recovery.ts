@@ -162,7 +162,7 @@ export async function followUp(swell: SwellAPI, apiKey: string, record: PaymentR
   if (now().getTime() < graceEnds) {
     await update(swell, record, {
       mollie_status: payment.status,
-      date_paid: paidAt,
+      date_paid: new Date(paidAt).toISOString(), // Mollie sends +00:00, which Swell stores hours off
       date_next_check: new Date(graceEnds).toISOString(),
     });
     return 'waiting';
