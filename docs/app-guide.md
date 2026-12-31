@@ -8,11 +8,11 @@ One Mollie account gives you every method Mollie offers for your shoppers: iDEAL
 
 | When | What the app does |
 |---|---|
-| A shopper chooses Mollie at checkout | Creates a Mollie payment for the cart total and sends the shopper to Mollie's payment page. |
+| A shopper chooses Mollie at checkout | Creates a Mollie payment for the cart total and sends the shopper to Mollie's payment page when they pay. |
 | The shopper pays and returns | Checks the payment with Mollie. The order is placed only if the payment is paid and the amount matches the order total. |
-| The shopper pays but doesn't return | Creates the order from the cart within about 15 minutes, if the cart hasn't changed. Otherwise, flags the payment and emails you. |
+| The shopper pays but doesn't return | Creates the order from the cart, usually about 15 minutes after the payment started, if the cart hasn't changed. Otherwise, flags the payment and emails you. |
 | You refund an order in Swell | Refunds the shopper through Mollie. |
-| Every 5 minutes | Checks your connection to Mollie and follows up payments from the last 14 days. |
+| Every hour | Checks your connection to Mollie, and follows up any payment whose own check was missed. |
 
 ## Before you begin
 
@@ -30,7 +30,7 @@ In your Mollie dashboard, go to **Developers > API keys**. Copy the **Test API k
 
 ### 2. Add the key to Swell
 
-Go to **Apps > Mollie > Settings**, paste the key into **API key**, and click **Save**. Within 5 minutes, the **Status** panel shows "Connected in test mode" and lists your payment methods.
+Go to **Apps > Mollie > Settings**, paste the key into **API key**, and click **Save**. Then choose **Test connection** from the **•••** menu at the top. It should say "Connected in test mode" and list your payment methods.
 
 ### 3. Turn on Mollie at checkout
 
@@ -52,9 +52,9 @@ In the live environment, repeat steps 2 and 3 with your **Live API key** (it sta
 
 ### Checkout
 
-Shoppers see a single **Mollie** option at checkout, with the message "You'll be sent to Mollie to complete your payment securely." On Mollie's page they see the amount, your payment description and every method your account offers for that payment.
+Shoppers see a single **Mollie** option at checkout, with the message "You'll be sent to Mollie to complete your payment securely." When they click **Pay**, a window asks them to **Continue to Mollie**. On Mollie's page they see the amount, your payment description and every method your account offers for that payment.
 
-If the shopper cancels or the payment fails, they return to checkout and can try again.
+If the shopper cancels or the payment fails, they return to checkout, which says what happened and lets them try again. If the cart already has a paid Mollie payment for its total, **Pay** places the order with it instead of charging again.
 
 ### Payment checks
 
@@ -76,15 +76,16 @@ If the lines don't add up exactly to the amount, or Mollie rejects them, the pay
 
 ### Shoppers who pay and don't return
 
-Sometimes a shopper pays on Mollie's page and closes it before returning to your store. Every 5 minutes the app follows up the payments started at checkout in the last 14 days:
+Sometimes a shopper pays on Mollie's page and closes it before returning to your store. The app checks each payment 15 minutes after it starts, then at growing intervals of up to 6 hours, until it knows the outcome:
 
 | Situation | What the app does |
 |---|---|
 | Paid, and checkout placed a paid order | Marks the payment **Paid at checkout**. |
 | Paid, no order yet, cart unchanged, paid more than 10 minutes ago | Creates the order from the cart and marks the payment **Order created by the app**. The shopper gets the normal order confirmation. |
+| Paid, but the order was already paid another way | Marks the payment **Needs attention**, so you can refund the extra payment, and emails your store admins. |
 | Paid, but the cart changed or is gone, the order couldn't be created, or the order isn't paid | Marks the payment **Needs attention**, with the reason, and emails your store admins. |
 | Canceled, expired or failed on Mollie | Marks the payment **Not paid**. |
-| Still open or pending | Checks again in 5 minutes. |
+| Still open or pending | Checks again later. |
 
 When you get an "Action needed" email, open the payment from the link in it. It shows why it needs attention and links to the payment in Mollie. Either create the order by hand or refund the shopper in Mollie, then set the payment's outcome to **Resolved**.
 
@@ -106,7 +107,7 @@ Settings are in **Apps > Mollie > Settings** and are saved separately for each e
 | API key | Your Mollie API key: `test_…` in the test environment, `live_…` in live. | None |
 | Payment description | Shown to shoppers on Mollie's payment page and on their bank statement, for example your store name. Up to 255 characters. | "Order at" and your store's web address |
 
-The **Status** panel is read-only and updates every 5 minutes:
+The **Status** panel is read-only. It updates every hour, and when you choose **Test connection** from the app's **•••** menu:
 
 | Field | What it shows |
 |---|---|
@@ -117,15 +118,14 @@ The **Status** panel is read-only and updates every 5 minutes:
 
 ## Limitations
 
-- Mollie can't notify the app the moment a payment completes, so the app checks every 5 minutes instead. A shopper who pays and doesn't return gets their order within about 15 minutes.
-- If the cart changes after the shopper paid, for example in another tab, the app rejects the payment, but checkout still shows the shopper a confirmation. The order stays unpaid, and the payment appears under **Needs attention** with an email to you.
+- A shopper who pays and doesn't return gets their order after the app's next check, usually about 15 minutes after they started paying and up to 25.
+- If the cart changes after the shopper paid, for example in another tab, the order isn't placed and checkout asks the shopper to contact the store. The payment appears under **Needs attention** with an email to you.
 - Meal and eco vouchers (Edenred, Monizze, Pluxee and other voucher methods) aren't supported.
 - Pay-later methods (Klarna, in3, Riverty, Billie) depend on your Mollie account and the shopper's country.
 - Card payments are captured immediately.
 - Subscriptions aren't supported. Mollie isn't offered for carts with subscription products.
 - Refunds made in your Mollie dashboard aren't copied to Swell.
 - If a shopper starts a second Mollie payment for the same cart, for example after going back, only the payment that matches the cart total is used. A paid payment that doesn't match shows under **Needs attention**.
-- The API key is visible to store admins in the app settings.
 
 ## Troubleshooting
 
@@ -135,7 +135,7 @@ Check that Mollie is enabled and saved under **Settings > Payments > Mollie** in
 
 ### The Status panel says the API key doesn't work
 
-Paste the key again, without spaces, and check that it matches the environment: a `test_` key in test and a `live_` key in live. New keys are checked within 5 minutes.
+Paste the key again, without spaces, and check that it matches the environment: a `test_` key in test and a `live_` key in live. Save, then choose **Test connection** to check it right away.
 
 ### A payment method is missing on Mollie's page
 
@@ -143,7 +143,7 @@ Mollie only shows methods that are turned on for your website profile and that w
 
 ### A shopper paid but there's no order
 
-Wait up to 15 minutes for the app to create it. If the app can't, store admins get an "Action needed" email. Open the payment from that email and follow the reason shown there.
+Wait up to 25 minutes for the app to create it. If the app can't, store admins get an "Action needed" email. Open the payment from that email and follow the reason shown there.
 
 ## Uninstalling
 
@@ -164,9 +164,9 @@ The app stores each Mollie payment started at checkout in its own collection, `a
 | mollie_status | The last status seen on Mollie: open, pending, authorized, paid, canceled, expired or failed. |
 | resolution | `pending`, `completed` (paid at checkout), `recovered` (order created by the app), `unmatched` (needs attention), `resolved` or `abandoned` (not paid). |
 | reason, note | A short reason and the full explanation for payments that need attention. |
-| date_paid, date_resolved | When the app first saw the payment as paid, and when it was resolved. |
+| date_paid, date_resolved | When the shopper paid, and when the payment was resolved. |
 
-The app's payment functions run on `payment.create_intent`, `payment.get_intent`, `payment.charge` and `payment.refund`. A job every 5 minutes updates the Status panel and follows up payments.
+The app's payment functions run on `payment.create_intent`, `payment.get_intent`, `payment.charge` and `payment.refund`. Each payment record runs its own check at `date_next_check`. An hourly job updates the Status panel and picks up missed checks.
 
 Mollie payments carry `cart_id` and `store_id` in their metadata. The order payment's transaction id is the Mollie payment id, and a refund's transaction id is the Mollie refund id.
 

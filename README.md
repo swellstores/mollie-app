@@ -41,7 +41,7 @@ With each payment the app sends Mollie the order's lines (products, quantities, 
 - **Implemented by:** `functions/lib/lines.ts`, used by `create-intent.ts`.
 
 ### Safety net: shoppers who pay and don't return
-The app looks each payment up on Mollie 15 minutes after it starts, then at growing intervals (at most 6 hours) for up to 14 days, until it knows the outcome:
+The app looks each payment up on Mollie 15 minutes after it starts, then at growing intervals (at most 6 hours), until it knows the outcome:
 
 | Situation | What the app does |
 |---|---|
